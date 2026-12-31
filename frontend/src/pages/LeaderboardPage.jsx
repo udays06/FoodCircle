@@ -79,7 +79,7 @@ export function LeaderboardPage({ onNavigate }) {
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem' }}>
                   <span><strong>{donor.deliveredBatches}</strong> delivered</span>
-                  <span><strong>{donor.totalQuantity.toLocaleString()}</strong> total units</span>
+                  <span><strong>{(Number(donor.totalQuantity) || 0).toLocaleString()}</strong> total units</span>
                 </div>
               </Card>
             );
@@ -149,7 +149,7 @@ export function LeaderboardPage({ onNavigate }) {
                     <td>{row.city}</td>
                     <td><strong>{row.deliveredBatches}</strong></td>
                     <td>{row.totalBatches}</td>
-                    <td>{row.totalQuantity.toLocaleString()}</td>
+                    <td>{(Number(row.totalQuantity) || 0).toLocaleString()}</td>
                     <td>
                       <Badge tone={row.verified ? 'forest' : 'neutral'}>
                         {row.verified ? 'Verified' : 'Pending'}

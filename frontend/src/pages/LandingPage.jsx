@@ -178,7 +178,7 @@ export function LandingPage({ onNavigate }) {
         </div>
 
         <div className="impact-kpi-card">
-          <div className="impact-kpi-num">{overview ? overview.activeVolunteers : '—'}</div>
+          <div className="impact-kpi-num">{overview && overview.activeVolunteers != null ? overview.activeVolunteers : '—'}</div>
           <div className="impact-kpi-sub">Available Volunteers</div>
           <div className="impact-kpi-detail">Ready for local dispatch</div>
         </div>
@@ -360,7 +360,7 @@ export function LandingPage({ onNavigate }) {
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid var(--border-color)', paddingTop: '0.6rem', fontSize: '0.86rem' }}>
                   <span><strong style={{ color: 'var(--color-forest)' }}>{donor.deliveredBatches}</strong> delivered</span>
-                  <span><strong>{donor.totalQuantity.toLocaleString()}</strong> total units</span>
+                  <span><strong>{(Number(donor.totalQuantity) || 0).toLocaleString()}</strong> total units</span>
                 </div>
               </Card>
             ))}

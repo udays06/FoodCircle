@@ -1,38 +1,30 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { PageContainer, Card, Badge, Button } from '../components/ui';
 import * as notificationService from '../services/notificationService';
 
 export function NotificationsPage({ onUnreadChange }) {
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
-  const [preferences, setPreferences] = useState({
-    requestAlerts: true,
-    deliveryAlerts: true,
-    expiryAlerts: true,
-    verificationAlerts: true,
-  });
+  const [unreadOnly, setUnreadOnly] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [statusMsg, setStatusMsg] = useState('');
+  const [feedback, setFeedback] = useState('');
 
   const loadData = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const [notifRes, prefRes] = await Promise.all([
-        notificationService.getNotifications(),
-        notificationService.getPreferences(),
-      ]);
-      setNotifications(notifRes.notifications || []);
-      const count = notifRes.unreadCount || 0;
+      const res = await notificationService.getNotifications({ unreadOnly, limit: 50 });
+      setNotifications(res.notifications || []);
+      const count = res.unreadCount ?? 0;
       setUnreadCount(count);
       if (onUnreadChange) onUnreadChange(count);
-      if (prefRes.preferences) setPreferences(prefRes.preferences);
     } catch (err) {
       setError(err.message || 'Failed to load notifications.');
     } finally {
       setLoading(false);
     }
-  }, [onUnreadChange]);
+  }, [unreadOnly, onUnreadChange]);
 
   useEffect(() => {
     loadData();
@@ -43,124 +35,91 @@ export function NotificationsPage({ onUnreadChange }) {
       await notificationService.markAsRead(id);
       await loadData();
     } catch (err) {
-      setError(err.message);
+      setError(err.message || 'Unable to mark notification as read.');
     }
   };
 
   const handleMarkAllRead = async () => {
     try {
       await notificationService.markAllAsRead();
-      setStatusMsg('All notifications marked as read.');
+      setFeedback('All notifications marked as read.');
+      setTimeout(() => setFeedback(''), 3500);
       await loadData();
     } catch (err) {
-      setError(err.message);
-    }
-  };
-
-  const handlePrefToggle = async (key) => {
-    const nextPrefs = { ...preferences, [key]: !preferences[key] };
-    setPreferences(nextPrefs);
-    try {
-      await notificationService.updatePreferences({ [key]: nextPrefs[key] });
-      setStatusMsg('Notification preferences saved.');
-    } catch (err) {
-      setError(err.message);
+      setError(err.message || 'Unable to mark all notifications as read.');
     }
   };
 
   return (
-    <div>
-      <section className="profile-header" style={{ marginBottom: '2rem' }}>
-        <div>
-          <h2 style={{ fontSize: '1.6rem', fontWeight: 700, marginBottom: '0.25rem' }}>
-            Notifications ({unreadCount} Unread)
-          </h2>
-          <p style={{ color: 'var(--text-secondary)' }}>
-            Real-time and persistent alerts for requests, deliveries, expiry warnings, and verification.
-          </p>
-        </div>
-        {unreadCount > 0 && (
-          <button
-            type="button"
-            className="primary-button"
-            onClick={handleMarkAllRead}
+    <PageContainer
+      eyebrow="Alerts & Activity"
+      title={`Notifications${unreadCount > 0 ? ` (${unreadCount} Unread)` : ''}`}
+      subtitle="Persistent and real-time updates for requests, deliveries, expiry warnings, and account verification."
+      actions={
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <Button
+            variant={unreadOnly ? 'primary' : 'secondary'}
+            size="sm"
+            onClick={() => setUnreadOnly((prev) => !prev)}
           >
-            Mark All as Read
-          </button>
-        )}
-      </section>
-
-      {error && <div className="auth-error">{error}</div>}
-      {statusMsg && <div className="auth-success">{statusMsg}</div>}
-
-      {/* Preferences */}
-      <div className="card" style={{ marginBottom: '2rem' }}>
-        <h3 style={{ marginBottom: '0.75rem' }}>Notification Preferences</h3>
-        <div style={{ display: 'flex', gap: '1.25rem', flexWrap: 'wrap' }}>
-          {[
-            ['requestAlerts', 'Donation Requests & Decisions'],
-            ['deliveryAlerts', 'Volunteer & Delivery Updates'],
-            ['expiryAlerts', 'Approaching Expiry Warnings'],
-            ['verificationAlerts', 'Account Verification Results'],
-          ].map(([key, label]) => (
-            <label
-              key={key}
-              style={{ display: 'flex', gap: '0.45rem', alignItems: 'center', cursor: 'pointer' }}
-            >
-              <input
-                type="checkbox"
-                checked={Boolean(preferences[key])}
-                onChange={() => handlePrefToggle(key)}
-              />
-              <span>{label}</span>
-            </label>
-          ))}
+            {unreadOnly ? 'Showing Unread' : 'Filter Unread'}
+          </Button>
+          {unreadCount > 0 && (
+            <Button size="sm" onClick={handleMarkAllRead}>
+              Mark All Read
+            </Button>
+          )}
         </div>
-      </div>
+      }
+    >
+      {error && (
+        <div className="fc-alert fc-alert-error" style={{ marginBottom: '1rem' }}>
+          ⚠ {error}
+        </div>
+      )}
+      {feedback && (
+        <div className="fc-alert fc-alert-success" style={{ marginBottom: '1rem' }}>
+          ✓ {feedback}
+        </div>
+      )}
 
       {loading ? (
-        <p>Loading notifications...</p>
+        <Card>
+          <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem' }}>Loading notifications...</p>
+        </Card>
       ) : notifications.length === 0 ? (
-        <div className="card">
-          <p>You have no notifications yet.</p>
-        </div>
+        <Card title={unreadOnly ? 'All Caught Up' : 'No Notifications Yet'}>
+          <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
+            {unreadOnly
+              ? 'You have no unread alerts right now.'
+              : 'Updates about donation requests, volunteer handoffs, and verifications will appear here.'}
+          </p>
+        </Card>
       ) : (
-        <div style={{ display: 'grid', gap: '0.9rem' }}>
+        <div style={{ display: 'grid', gap: '0.85rem' }}>
           {notifications.map((n) => (
-            <div
+            <Card
               key={n.id}
-              className="card"
+              title={n.title}
+              subtitle={`${n.type.replace(/_/g, ' ')} • ${new Date(n.createdAt).toLocaleString()}`}
+              badge={n.isRead ? <Badge tone="neutral">Read</Badge> : <Badge tone="forest">New</Badge>}
               style={{
-                borderLeft: n.isRead
-                  ? '4px solid var(--border-color)'
-                  : '4px solid var(--primary-color)',
-                backgroundColor: n.isRead ? '#ffffff' : '#f0fdf4',
+                borderLeft: n.isRead ? '3px solid var(--border-color)' : '4px solid var(--color-forest)',
               }}
-            >
-              <div className="profile-header" style={{ marginBottom: '0.4rem', paddingBottom: '0.5rem' }}>
-                <div>
-                  <strong>{n.title}</strong>
-                  <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                    {n.type} • {new Date(n.createdAt).toLocaleString()}
-                  </div>
-                </div>
-                {!n.isRead && (
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    style={{ padding: '0.3rem 0.7rem', fontSize: '0.82rem' }}
-                    onClick={() => handleMarkRead(n.id)}
-                  >
+              footer={
+                !n.isRead ? (
+                  <Button variant="secondary" size="sm" onClick={() => handleMarkRead(n.id)}>
                     Mark as Read
-                  </button>
-                )}
-              </div>
-              <p style={{ fontSize: '0.92rem' }}>{n.message}</p>
-            </div>
+                  </Button>
+                ) : null
+              }
+            >
+              <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>{n.message}</p>
+            </Card>
           ))}
         </div>
       )}
-    </div>
+    </PageContainer>
   );
 }
 

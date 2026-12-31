@@ -38,9 +38,7 @@ export function AuthProvider({ children }) {
     try {
       const data = await authService.getProfile();
       if (data?.user) {
-        const normalized = normalizeUser(data.user);
-        setUser(normalized);
-        localStorage.setItem('foodcircle_session', JSON.stringify(normalized));
+        setUser(normalizeUser(data.user));
         setIsLoading(false);
         return;
       }
@@ -49,7 +47,6 @@ export function AuthProvider({ children }) {
     }
 
     setUser(null);
-    localStorage.removeItem('foodcircle_session');
     setIsLoading(false);
   }, []);
 
@@ -96,7 +93,6 @@ export function AuthProvider({ children }) {
       };
     }
 
-    // Store strictly in the real SQLite database via /api/v1/auth/register
     const data = await authService.register(payload);
     if (!data?.user) {
       throw new Error('Registration did not return a valid user record.');
@@ -104,12 +100,10 @@ export function AuthProvider({ children }) {
 
     const normalized = normalizeUser(data.user);
     setUser(normalized);
-    localStorage.setItem('foodcircle_session', JSON.stringify(normalized));
     return normalized;
   };
 
   const login = async (credentials) => {
-    // Authenticate strictly against the real SQLite database via /api/v1/auth/login
     const data = await authService.login({
       email: credentials.email?.trim().toLowerCase(),
       password: credentials.password,
@@ -120,7 +114,6 @@ export function AuthProvider({ children }) {
 
     const normalized = normalizeUser(data.user);
     setUser(normalized);
-    localStorage.setItem('foodcircle_session', JSON.stringify(normalized));
     return normalized;
   };
 
@@ -128,10 +121,9 @@ export function AuthProvider({ children }) {
     try {
       await authService.logout();
     } catch {
-      // ignore network error on sign out
+      // Ignore network error during sign out
     } finally {
       setUser(null);
-      localStorage.removeItem('foodcircle_session');
     }
   };
 
@@ -140,7 +132,6 @@ export function AuthProvider({ children }) {
     if (data?.user) {
       const normalized = normalizeUser(data.user);
       setUser(normalized);
-      localStorage.setItem('foodcircle_session', JSON.stringify(normalized));
       return normalized;
     }
     return user;
@@ -156,6 +147,7 @@ export function AuthProvider({ children }) {
         login,
         logout,
         updateProfile,
+        refreshUser: loadSession,
       }}
     >
       {children}

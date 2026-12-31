@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   PageContainer,
   Card,
@@ -7,155 +7,141 @@ import {
   Input,
   Select,
 } from '../components/ui';
-import { getStoredDonations } from '../data/store';
+import * as catalogService from '../services/catalogService';
 
 export function DonationListingPage({ onNavigate }) {
-  const [donations, setDonations] = useState(getStoredDonations());
+  const [donations, setDonations] = useState([]);
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('ALL');
-  const [dietary, setDietary] = useState('ALL');
   const [urgency, setUrgency] = useState('ALL');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const loadDonations = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const res = await catalogService.getPublicDonations({ category, urgency, search });
+      setDonations(res?.donations || []);
+    } catch (err) {
+      setError(err.message || 'Failed to load surplus catalog.');
+    } finally {
+      setLoading(false);
+    }
+  }, [category, urgency, search]);
 
   useEffect(() => {
-    const sync = () => setDonations(getStoredDonations());
-    sync();
-    window.addEventListener('fc-store-updated', sync);
-    window.addEventListener('storage', sync);
-    return () => {
-      window.removeEventListener('fc-store-updated', sync);
-      window.removeEventListener('storage', sync);
-    };
-  }, []);
-
-  const filtered = useMemo(() => {
-    return donations.filter((d) => {
-      if (category !== 'ALL' && d.category !== category) return false;
-      if (dietary !== 'ALL' && d.dietary !== dietary) return false;
-      if (urgency !== 'ALL' && d.urgency !== urgency) return false;
-      if (
-        search.trim() &&
-        !`${d.title} ${d.pickupAddress} ${d.donorName}`
-          .toLowerCase()
-          .includes(search.toLowerCase())
-      ) {
-        return false;
-      }
-      return true;
-    });
-  }, [donations, search, category, dietary, urgency]);
+    const timer = setTimeout(loadDonations, 200);
+    return () => clearTimeout(timer);
+  }, [loadDonations]);
 
   return (
     <PageContainer
-      eyebrow="Catalog"
+      eyebrow="Live Catalog"
       title="Available Food Surplus"
-      subtitle="Browse and filter active surplus food batches ready for collection."
+      subtitle="Browse active, non-expired surplus food batches published directly by partner kitchens and donors."
     >
       <Card style={{ marginBottom: '1.5rem' }}>
-        <div className="grid-4">
+        <div className="grid-3">
           <Input
             id="listing-search"
             label="Search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by title, location, donor..."
+            placeholder="Search by title, area, or donor..."
           />
           <Select
             id="listing-category"
             label="Category"
             value={category}
             onChange={(e) => setCategory(e.target.value)}
-          >
-            <option value="ALL">All Categories</option>
-            <option value="Cooked Meals">Cooked Meals</option>
-            <option value="Bakery & Bread">Bakery &amp; Bread</option>
-            <option value="Fresh Produce">Fresh Produce</option>
-            <option value="Dairy & Beverages">Dairy &amp; Beverages</option>
-          </Select>
-          <Select
-            id="listing-dietary"
-            label="Dietary"
-            value={dietary}
-            onChange={(e) => setDietary(e.target.value)}
-          >
-            <option value="ALL">All Dietary</option>
-            <option value="Pure Veg">Pure Veg</option>
-            <option value="Vegetarian">Vegetarian</option>
-          </Select>
+            options={[
+              { value: 'ALL', label: 'All Categories' },
+              { value: 'Cooked Meals', label: 'Cooked Meals' },
+              { value: 'Bakery & Bread', label: 'Bakery & Bread' },
+              { value: 'Fresh Produce', label: 'Fresh Produce' },
+              { value: 'Dairy & Beverages', label: 'Dairy & Beverages' },
+              { value: 'Packaged Dry Goods', label: 'Packaged Dry Goods' },
+            ]}
+          />
           <Select
             id="listing-urgency"
             label="Urgency"
             value={urgency}
             onChange={(e) => setUrgency(e.target.value)}
-          >
-            <option value="ALL">All Urgencies</option>
-            <option value="CRITICAL">Critical (≤ 4 hours)</option>
-            <option value="HIGH">High (≤ 12 hours)</option>
-            <option value="MEDIUM">Medium (≤ 24 hours)</option>
-            <option value="LOW">Low (&gt; 24 hours)</option>
-          </Select>
+            options={[
+              { value: 'ALL', label: 'All Deadlines' },
+              { value: 'CRITICAL', label: 'Critical (≤ 4h)' },
+              { value: 'HIGH', label: 'High (≤ 12h)' },
+              { value: 'MEDIUM', label: 'Medium (≤ 24h)' },
+              { value: 'LOW', label: 'Low (> 24h)' },
+            ]}
+          />
         </div>
       </Card>
 
-      {filtered.length === 0 ? (
-        <Card title="No Batches Found">
-          <p style={{ color: 'var(--text-secondary)', marginBottom: '0.75rem' }}>
-            No surplus batches match your current filter selection.
+      {error && (
+        <div className="fc-alert fc-alert-error" style={{ marginBottom: '1rem' }}>
+          ⚠ {error}
+        </div>
+      )}
+
+      {loading ? (
+        <Card>
+          <p style={{ fontSize: '0.92rem', color: 'var(--text-secondary)' }}>Loading active surplus batches...</p>
+        </Card>
+      ) : donations.length === 0 ? (
+        <Card title="No Matching Surplus Batches">
+          <p style={{ fontSize: '0.92rem', color: 'var(--text-secondary)' }}>
+            No active donations match your filters right now. Check back shortly or broaden your search.
           </p>
-          <Button
-            variant="secondary"
-            onClick={() => {
-              setSearch('');
-              setCategory('ALL');
-              setDietary('ALL');
-              setUrgency('ALL');
-            }}
-          >
-            Reset Filters
-          </Button>
         </Card>
       ) : (
-        <div className="grid-2">
-          {filtered.map((d) => (
+        <div className="grid-3">
+          {donations.map((d) => (
             <Card
               key={d.id}
-              interactive
               title={d.title}
-              subtitle={`${d.donorName} • ${d.distanceKm} km away`}
+              subtitle={`${d.donorName} • ${d.pickupArea}`}
               badge={
-                <div style={{ display: 'flex', gap: '0.35rem' }}>
-                  <Badge tone={d.dietary === 'Pure Veg' ? 'mint' : 'neutral'}>
-                    {d.dietary}
-                  </Badge>
-                  <Badge tone={d.urgency === 'CRITICAL' ? 'terracotta' : 'sage'}>
-                    {d.urgency}
-                  </Badge>
-                </div>
+                <Badge tone={d.urgency === 'CRITICAL' ? 'terracotta' : 'mint'}>
+                  {d.urgency} • {d.hoursRemaining}h
+                </Badge>
               }
               footer={
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
-                  <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-                    Expires: <strong>{d.expiresAt}</strong> ({d.hoursRemaining}h left)
+                  <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                    {d.donorVerified ? '✓ Verified Donor' : 'Pending Verification'}
                   </span>
-                  <Button
-                    size="sm"
-                    onClick={() => onNavigate('details', d.id)}
-                  >
+                  <Button variant="secondary" size="sm" onClick={() => onNavigate('details', d.id)}>
                     View Details →
                   </Button>
                 </div>
               }
             >
-              <div style={{ display: 'grid', gap: '0.4rem', fontSize: '0.88rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <span style={{ color: 'var(--text-secondary)' }}>Quantity:</span>
-                  <strong>{d.quantity} {d.unit}</strong>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <span style={{ color: 'var(--text-secondary)' }}>Temperature:</span>
-                  <span style={{ color: 'var(--color-forest)', fontWeight: 600 }}>{d.holdingTemp}</span>
-                </div>
-                <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', borderTop: '1px solid var(--border-color)', paddingTop: '0.35rem' }}>
-                  📍 {d.pickupAddress}
+              <div style={{ display: 'grid', gap: '0.45rem', fontSize: '0.88rem' }}>
+                {d.imageUrl && (
+                  <img
+                    src={d.imageUrl}
+                    alt={d.title}
+                    style={{
+                      width: '100%',
+                      height: '140px',
+                      objectFit: 'cover',
+                      borderRadius: 'var(--radius-sm)',
+                      marginBottom: '0.25rem',
+                    }}
+                  />
+                )}
+                <div><strong>{d.quantity} {d.unit}</strong> • {d.category}</div>
+                <div style={{ color: 'var(--text-secondary)' }}>Dietary: {d.dietary}</div>
+                {d.storageRequirements && (
+                  <div style={{ color: 'var(--text-secondary)', fontSize: '0.82rem' }}>
+                    Storage: {d.storageRequirements}
+                  </div>
+                )}
+                <div style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>
+                  Expires: {new Date(d.expiresAt).toLocaleString()}
                 </div>
               </div>
             </Card>

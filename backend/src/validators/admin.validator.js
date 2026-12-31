@@ -75,6 +75,17 @@ const auditLogsQuerySchema = paginationQuerySchema.extend({
   targetType: z.string().trim().optional(),
 });
 
+const userIdParamSchema = z.object({
+  userId: z.string().uuid('Invalid userId parameter'),
+});
+
+const blockUserSchema = z
+  .object({
+    reason: z.string().trim().max(500, 'Reason must be at most 500 characters').optional().nullable(),
+  })
+  .optional()
+  .default({});
+
 module.exports = {
   usersFilterQuerySchema,
   verificationDecisionSchema,
@@ -84,4 +95,6 @@ module.exports = {
   adminDonationsQuerySchema,
   adminDeliveriesQuerySchema,
   auditLogsQuerySchema,
+  userIdParamSchema,
+  blockUserSchema,
 };

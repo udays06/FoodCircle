@@ -1,234 +1,473 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { io } from 'socket.io-client';
 import DashboardLayout from '../layouts/DashboardLayout';
-import { Card, Badge, Button } from '../components/ui';
-import { getStoredDeliveries, updateStoredDelivery } from '../data/store';
-import LiveDeliveryTracker from '../components/LiveDeliveryTracker';
-
-const WORKFLOW_STEPS = [
-  'ACCEPTED',
-  'VOLUNTEER_ASSIGNED',
-  'PICKUP_CONFIRMED',
-  'IN_TRANSIT',
-  'DELIVERY_CONFIRMED',
-];
+import { Card, Badge, Button, Input } from '../components/ui';
+import DeliveryMap from '../components/DeliveryMap';
+import { useAuth } from '../context/AuthContext';
+import * as deliveryService from '../services/deliveryService';
 
 export function VolunteerDashboardPage({ onNavigate }) {
-  const [section, setSection] = useState('assigned');
-  const [deliveries, setDeliveries] = useState([]);
-  const [activeTask, setActiveTask] = useState(null);
-  const [timelineStep, setTimelineStep] = useState(1);
+  const { user } = useAuth();
+  const isVolunteer = user?.role === 'VOLUNTEER';
+  const [section, setSection] = useState('available');
+  const [availableTasks, setAvailableTasks] = useState([]);
+  const [myDeliveries, setMyDeliveries] = useState([]);
+  const [selectedDelivery, setSelectedDelivery] = useState(null);
+  const [route, setRoute] = useState(null);
+  const [liveLocation, setLiveLocation] = useState(null);
   const [gpsConsent, setGpsConsent] = useState(false);
+  const [isSharingGps, setIsSharingGps] = useState(false);
+  const [qrInput, setQrInput] = useState('');
+  const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+  const watchIdRef = useRef(null);
+
+  const showSuccess = (msg) => {
+    setErrorMsg('');
+    setFeedback(msg);
+    setTimeout(() => setFeedback(''), 4500);
+  };
+
+  const showError = (msg) => {
+    setFeedback('');
+    setErrorMsg(msg);
+    setTimeout(() => setErrorMsg(''), 5500);
+  };
+
+  const loadData = useCallback(async () => {
+    if (!isVolunteer) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    try {
+      const [availRes, myRes] = await Promise.all([
+        deliveryService.getAvailableTasks(),
+        deliveryService.getMyDeliveries(),
+      ]);
+      const avail = availRes?.tasks || [];
+      const mine = myRes?.deliveries || [];
+      setAvailableTasks(avail);
+      setMyDeliveries(mine);
+
+      const active =
+        mine.find((d) => ['VOLUNTEER_ASSIGNED', 'PICKUP_CONFIRMED', 'IN_TRANSIT'].includes(d.status)) ||
+        mine[0] ||
+        null;
+      setSelectedDelivery((prev) =>
+        prev ? mine.find((d) => d.id === prev.id) || active : active
+      );
+    } catch (err) {
+      showError(err.message || 'Failed to load volunteer tasks.');
+    } finally {
+      setLoading(false);
+    }
+  }, [isVolunteer]);
 
   useEffect(() => {
-    const list = getStoredDeliveries();
-    setDeliveries(list);
-    const assigned = list.find((t) => t.status !== 'PENDING_VOLUNTEER' && t.status !== 'DELIVERY_CONFIRMED') || list[0];
-    setActiveTask(assigned);
-    setTimelineStep(assigned?.timelineStep ?? 1);
+    loadData();
+  }, [loadData]);
+
+  // Fetch route & subscribe to Socket.IO room for the selected delivery
+  useEffect(() => {
+    if (!selectedDelivery?.id) {
+      setRoute(null);
+      return () => {};
+    }
+
+    let cancelled = false;
+    deliveryService
+      .getDeliveryRoute(selectedDelivery.id)
+      .then((res) => {
+        if (!cancelled) setRoute(res?.route || null);
+      })
+      .catch(() => {});
+
+    const socketOrigin =
+      import.meta.env.VITE_SOCKET_URL ||
+      (typeof window !== 'undefined' ? window.location.origin : '');
+    const socket = io(socketOrigin, {
+      withCredentials: true,
+      transports: ['websocket', 'polling'],
+    });
+
+    socket.on('connect', () => {
+      socket.emit('delivery:join', { deliveryId: selectedDelivery.id });
+    });
+
+    socket.on('delivery:location_updated', (payload) => {
+      if (!cancelled && payload.deliveryId === selectedDelivery.id) {
+        setLiveLocation({
+          lat: payload.latitude,
+          lng: payload.longitude,
+          isSharing: true,
+        });
+      }
+    });
+
+    socket.on('delivery:location_stopped', (payload) => {
+      if (!cancelled && payload.deliveryId === selectedDelivery.id) {
+        setLiveLocation(null);
+        setIsSharingGps(false);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      socket.emit('delivery:leave', { deliveryId: selectedDelivery.id });
+      socket.disconnect();
+    };
+  }, [selectedDelivery?.id]);
+
+  // Cleanup geolocation watch on unmount
+  useEffect(() => {
+    return () => {
+      if (watchIdRef.current !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+      }
+    };
   }, []);
 
-  const availableTasks = deliveries.filter((t) => t.status === 'PENDING_VOLUNTEER');
-
-  const handleAdvanceStep = () => {
-    if (!activeTask || timelineStep >= WORKFLOW_STEPS.length - 1) return;
-
-    const nextStep = timelineStep + 1;
-    setTimelineStep(nextStep);
-    const nextStatus = WORKFLOW_STEPS[nextStep];
-
-    const updatedTask = {
-      ...activeTask,
-      status: nextStatus,
-      timelineStep: nextStep,
-    };
-    setActiveTask(updatedTask);
-    const updatedList = updateStoredDelivery(activeTask.id, {
-      status: nextStatus,
-      timelineStep: nextStep,
-    });
-    setDeliveries(updatedList);
-
-    setFeedback(`Status updated to: ${nextStatus}`);
-    setTimeout(() => setFeedback(''), 4000);
+  const handleAcceptTask = async (deliveryId) => {
+    try {
+      await deliveryService.acceptTask(deliveryId);
+      showSuccess('Delivery task claimed. Navigate to Active Deliveries to track and verify pickup.');
+      setSection('assigned');
+      await loadData();
+    } catch (err) {
+      showError(err.message || 'Unable to accept task.');
+    }
   };
 
-  const handleAcceptTask = (task) => {
-    const updatedList = updateStoredDelivery(task.id, {
-      status: 'VOLUNTEER_ASSIGNED',
-      timelineStep: 1,
-    });
-    setDeliveries(updatedList);
-    setActiveTask({ ...task, status: 'VOLUNTEER_ASSIGNED', timelineStep: 1 });
-    setTimelineStep(1);
-    setSection('assigned');
-    setFeedback(`Task "${task.title}" accepted! You are now assigned to pickup.`);
-    setTimeout(() => setFeedback(''), 4000);
+  const handleStartGps = () => {
+    if (!selectedDelivery) return;
+    if (!gpsConsent) {
+      showError('Please check the explicit consent box before sharing live GPS.');
+      return;
+    }
+    if (!navigator.geolocation) {
+      showError('Geolocation is not supported in this browser.');
+      return;
+    }
+
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      async (pos) => {
+        const latitude = pos.coords.latitude;
+        const longitude = pos.coords.longitude;
+        try {
+          await deliveryService.updateVolunteerLocation(selectedDelivery.id, {
+            latitude,
+            longitude,
+            consentGranted: true,
+          });
+          setIsSharingGps(true);
+          setLiveLocation({ lat: latitude, lng: longitude, isSharing: true });
+        } catch (err) {
+          showError(err.message || 'Failed to sync GPS coordinates.');
+        }
+      },
+      (err) => {
+        showError(`GPS unavailable: ${err.message}`);
+      },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
+    );
   };
+
+  const handleStopGps = async () => {
+    if (watchIdRef.current !== null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+    if (selectedDelivery) {
+      try {
+        await deliveryService.stopVolunteerLocation(selectedDelivery.id);
+      } catch {
+        // ignore if already stopped
+      }
+    }
+    setIsSharingGps(false);
+    setLiveLocation(null);
+    showSuccess('Live GPS sharing stopped.');
+  };
+
+  const handleConfirmPickup = async () => {
+    if (!selectedDelivery || !qrInput.trim()) return;
+    try {
+      await deliveryService.confirmPickup(selectedDelivery.id, qrInput.trim());
+      setQrInput('');
+      showSuccess('Pickup confirmed via single-use QR token.');
+      await loadData();
+    } catch (err) {
+      showError(err.message || 'Invalid pickup QR token.');
+    }
+  };
+
+  const handleStartTransit = async () => {
+    if (!selectedDelivery) return;
+    try {
+      await deliveryService.startTransit(selectedDelivery.id);
+      showSuccess('Delivery marked as in transit.');
+      await loadData();
+    } catch (err) {
+      showError(err.message || 'Unable to start transit.');
+    }
+  };
+
+  const handleConfirmDelivery = async () => {
+    if (!selectedDelivery || !qrInput.trim()) return;
+    try {
+      await deliveryService.confirmDelivery(selectedDelivery.id, qrInput.trim());
+      setQrInput('');
+      handleStopGps();
+      showSuccess('Delivery confirmed via single-use QR token. Location sharing stopped automatically.');
+      await loadData();
+    } catch (err) {
+      showError(err.message || 'Invalid delivery QR token.');
+    }
+  };
+
+  if (!isVolunteer) {
+    return (
+      <DashboardLayout
+        roleLabel="Volunteer"
+        title="Volunteer Dispatch"
+        subtitle="Accept food rescue deliveries, share live GPS with consent, and confirm QR handoffs."
+        sidebarItems={[]}
+        activeSection="available"
+        onSectionChange={() => {}}
+        metrics={[]}
+      >
+        <Card title="Volunteer Account Required">
+          <p style={{ fontSize: '0.92rem', color: 'var(--text-secondary)', marginBottom: '1rem' }}>
+            Accepting delivery tasks and confirming QR handoffs require an authenticated Volunteer account.
+          </p>
+          <Button variant="secondary" onClick={() => onNavigate('admin-dashboard')}>
+            Go to Admin Panel
+          </Button>
+        </Card>
+      </DashboardLayout>
+    );
+  }
+
+  const activeDeliveries = myDeliveries.filter((d) =>
+    ['VOLUNTEER_ASSIGNED', 'PICKUP_CONFIRMED', 'IN_TRANSIT'].includes(d.status)
+  );
+  const completedDeliveries = myDeliveries.filter((d) => d.status === 'DELIVERY_CONFIRMED');
 
   const sidebarItems = [
-    { id: 'assigned', label: 'Active Delivery', count: activeTask ? 1 : 0 },
     { id: 'available', label: 'Available Tasks', count: availableTasks.length },
-    { id: 'history', label: 'Completed Deliveries', count: 9 },
+    { id: 'assigned', label: 'Active Deliveries', count: activeDeliveries.length },
+    { id: 'history', label: 'Completed', count: completedDeliveries.length },
   ];
 
   const metrics = [
-    { label: 'Courier Status', value: 'Active', note: 'Central Ward' },
-    { label: 'Current Task', value: activeTask ? activeTask.status : 'None', note: 'Dispatch status' },
-    { label: 'Available in Corridor', value: String(availableTasks.length), note: 'Near you' },
-    { label: 'Completed Deliveries', value: '9', note: '100% verified handoffs' },
+    { label: 'Available Tasks', value: String(availableTasks.length), note: 'Ready to claim' },
+    { label: 'Active Deliveries', value: String(activeDeliveries.length), note: 'In progress' },
+    { label: 'Completed', value: String(completedDeliveries.length), note: 'QR verified' },
+    { label: 'GPS Sharing', value: isSharingGps ? 'Active' : 'Off', note: 'Explicit opt-in' },
   ];
 
   return (
     <DashboardLayout
       roleLabel="Volunteer"
-      title="Charlie Verma — Dispatch"
-      subtitle="Courier ID: FC-VOL-9941 • Central Logistics Ward"
+      title={user?.fullName || 'Volunteer Dispatch'}
+      subtitle="Claim available rescue tasks, share live location with explicit consent, and verify handoffs via single-use QR codes."
       sidebarItems={sidebarItems}
       activeSection={section}
       onSectionChange={setSection}
       metrics={metrics}
     >
       {feedback && (
-        <div style={{ backgroundColor: 'var(--color-mint)', border: '1px solid var(--color-mint-border)', padding: '0.75rem 1rem', borderRadius: 'var(--radius-sm)', fontSize: '0.88rem', color: 'var(--color-forest)', fontWeight: 600, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div className="fc-alert fc-alert-success">
           <span>✓ {feedback}</span>
-          <button type="button" onClick={() => setFeedback('')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', fontWeight: 'bold' }}>×</button>
+          <button type="button" onClick={() => setFeedback('')} className="fc-alert-close">×</button>
+        </div>
+      )}
+      {errorMsg && (
+        <div className="fc-alert fc-alert-error">
+          <span>⚠ {errorMsg}</span>
+          <button type="button" onClick={() => setErrorMsg('')} className="fc-alert-close">×</button>
         </div>
       )}
 
-      {section === 'assigned' && activeTask && (
-        <div className="form-stack">
-          {/* Slide 5 Live Delivery Tracking Interactive Console */}
-          <LiveDeliveryTracker
-            task={activeTask}
-            onUpdateStatus={(newStatus) => {
-              const stepIdx = WORKFLOW_STEPS.indexOf(newStatus);
-              if (stepIdx !== -1) {
-                setTimelineStep(stepIdx);
-                const updatedList = updateStoredDelivery(activeTask.id, {
-                  status: newStatus,
-                  timelineStep: stepIdx,
-                });
-                setDeliveries(updatedList);
-                setActiveTask({ ...activeTask, status: newStatus, timelineStep: stepIdx });
-              }
-            }}
-          />
-
-          <Card
-            title={activeTask.title}
-            subtitle={`${activeTask.distanceKm} km route • ETA ~${activeTask.etaMinutes} mins`}
-            badge={<Badge tone="forest">{WORKFLOW_STEPS[timelineStep]}</Badge>}
-          >
-            <div style={{ display: 'grid', gap: '0.45rem', fontSize: '0.9rem', marginBottom: '1rem' }}>
-              <div><strong>Pickup:</strong> {activeTask.pickupAddress} ({activeTask.donorName})</div>
-              <div><strong>Drop-off:</strong> {activeTask.deliveryAddress} ({activeTask.ngoName})</div>
-            </div>
-
-            {/* Visual Step Timeline */}
-            <div className="info-strip" style={{ marginBottom: '1.25rem' }}>
-              <div style={{ fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.45rem' }}>
-                Delivery Workflow Progress
-              </div>
-              <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                {WORKFLOW_STEPS.map((step, idx) => {
-                  const isCurrent = idx === timelineStep;
-                  const isDone = idx < timelineStep;
-                  return (
-                    <Badge
-                      key={step}
-                      tone={isCurrent ? 'forest' : isDone ? 'mint' : 'neutral'}
-                    >
-                      {idx + 1}. {step}
-                    </Badge>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Step Progression Actions */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1rem', marginTop: '0.5rem' }}>
-              <div style={{ backgroundColor: 'var(--bg-muted)', padding: '1rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
-                <strong style={{ fontSize: '0.86rem' }}>Advance Workflow Step</strong>
-                <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', margin: '0.35rem 0 0.75rem' }}>
-                  Update the live handover state as you complete pickup and delivery.
-                </p>
-                {timelineStep < WORKFLOW_STEPS.length - 1 ? (
-                  <Button size="sm" onClick={handleAdvanceStep}>
-                    Advance to: {WORKFLOW_STEPS[timelineStep + 1]} →
-                  </Button>
-                ) : (
-                  <Badge tone="mint">✓ Delivery Fully Completed</Badge>
-                )}
-              </div>
-            </div>
-
-            {/* GPS Toggle */}
-            <div style={{ display: 'flex', gap: '0.75rem', marginTop: '1.25rem', alignItems: 'center', flexWrap: 'wrap' }}>
-              <Button
-                variant={gpsConsent ? 'primary' : 'secondary'}
-                onClick={() => {
-                  setGpsConsent(!gpsConsent);
-                  setFeedback(gpsConsent ? 'GPS location sharing paused.' : 'Live location broadcast active.');
-                  setTimeout(() => setFeedback(''), 3000);
-                }}
-              >
-                {gpsConsent ? 'Stop Location Sharing' : 'Share Live Location'}
-              </Button>
-              <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-                {gpsConsent ? (
-                  <strong style={{ color: 'var(--color-forest)' }}>● Broadcasting Live Location to Donor &amp; NGO</strong>
-                ) : (
-                  'GPS Sharing Paused'
-                )}
-              </span>
-            </div>
+      {loading ? (
+        <Card><p style={{ color: 'var(--text-secondary)' }}>Loading delivery tasks...</p></Card>
+      ) : section === 'available' ? (
+        availableTasks.length === 0 ? (
+          <Card title="No Open Pickup Tasks">
+            <p style={{ color: 'var(--text-secondary)' }}>
+              All requested deliveries are currently assigned. Check back shortly.
+            </p>
           </Card>
-        </div>
-      )}
+        ) : (
+          <div className="grid-2">
+            {availableTasks.map((task) => (
+              <Card
+                key={task.id}
+                title={task.donation?.title || 'Surplus Pickup Task'}
+                subtitle={`${task.donation?.donor?.organizationName || 'Verified Donor'}`}
+                badge={<Badge tone="terracotta">Open</Badge>}
+                footer={
+                  <Button size="sm" onClick={() => handleAcceptTask(task.id)}>
+                    Accept Delivery Task
+                  </Button>
+                }
+              >
+                <div style={{ display: 'grid', gap: '0.35rem', fontSize: '0.86rem' }}>
+                  <div><strong>Pickup:</strong> {task.pickupAddress}</div>
+                  <div><strong>Drop-off:</strong> {task.deliveryAddress}</div>
+                  {task.estimatedArrivalMinutes && (
+                    <div><strong>Est. time:</strong> ~{task.estimatedArrivalMinutes} min</div>
+                  )}
+                </div>
+              </Card>
+            ))}
+          </div>
+        )
+      ) : section === 'assigned' ? (
+        !selectedDelivery ? (
+          <Card title="No Active Delivery Selected">
+            <p style={{ color: 'var(--text-secondary)' }}>
+              Accept an available delivery task to start live tracking and QR verification.
+            </p>
+          </Card>
+        ) : (
+          <div style={{ display: 'grid', gap: '1.25rem' }}>
+            {activeDeliveries.length > 1 && (
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                {activeDeliveries.map((d) => (
+                  <Button
+                    key={d.id}
+                    size="sm"
+                    variant={selectedDelivery.id === d.id ? 'primary' : 'secondary'}
+                    onClick={() => setSelectedDelivery(d)}
+                  >
+                    {d.donation?.title || 'Delivery'}
+                  </Button>
+                ))}
+              </div>
+            )}
 
-      {section === 'available' && (
-        <Card title="Available Tasks in Corridor" subtitle="Unassigned food batches ready for courier pickup.">
-          {availableTasks.length === 0 ? (
-            <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>No other open tasks in your area right now.</p>
+            <Card
+              title={selectedDelivery.donation?.title || 'Active Delivery'}
+              subtitle={`${selectedDelivery.pickupAddress} → ${selectedDelivery.deliveryAddress}`}
+              badge={<Badge tone="forest">{selectedDelivery.status}</Badge>}
+            >
+              <DeliveryMap
+                pickup={{
+                  lat: selectedDelivery.pickupLatitude,
+                  lng: selectedDelivery.pickupLongitude,
+                  name: selectedDelivery.donation?.donor?.organizationName || 'Pickup Kitchen',
+                  address: selectedDelivery.pickupAddress,
+                }}
+                delivery={{
+                  lat: selectedDelivery.deliveryLatitude,
+                  lng: selectedDelivery.deliveryLongitude,
+                  name: 'Recipient NGO',
+                  address: selectedDelivery.deliveryAddress,
+                }}
+                volunteerLocation={liveLocation}
+                route={route}
+                height="340px"
+              />
+
+              <div className="info-strip" style={{ marginTop: '1rem', display: 'grid', gap: '0.65rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.86rem', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={gpsConsent}
+                      onChange={(e) => setGpsConsent(e.target.checked)}
+                    />
+                    <span>I consent to sharing my live device GPS for this delivery</span>
+                  </label>
+                  <div style={{ display: 'flex', gap: '0.5rem' }}>
+                    {isSharingGps ? (
+                      <Button variant="secondary" size="sm" onClick={handleStopGps}>Stop GPS Sharing</Button>
+                    ) : (
+                      <Button size="sm" disabled={!gpsConsent} onClick={handleStartGps}>Start Live GPS</Button>
+                    )}
+                  </div>
+                </div>
+                {route?.fallbackReason && (
+                  <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                    {route.fallbackReason}
+                  </div>
+                )}
+              </div>
+            </Card>
+
+            <Card title="Handover Verification (Single-Use QR Token)">
+              <div className="form-stack">
+                {selectedDelivery.status === 'VOLUNTEER_ASSIGNED' && (
+                  <>
+                    <Input
+                      id="pickup-qr"
+                      label="Donor Pickup QR Token"
+                      value={qrInput}
+                      onChange={(e) => setQrInput(e.target.value)}
+                      placeholder="Paste or scan donor's 64-char pickup token"
+                    />
+                    <Button disabled={!qrInput.trim()} onClick={handleConfirmPickup}>
+                      Confirm Pickup
+                    </Button>
+                  </>
+                )}
+                {selectedDelivery.status === 'PICKUP_CONFIRMED' && (
+                  <Button onClick={handleStartTransit}>
+                    Start Transit to NGO
+                  </Button>
+                )}
+                {['PICKUP_CONFIRMED', 'IN_TRANSIT'].includes(selectedDelivery.status) && (
+                  <>
+                    <Input
+                      id="delivery-qr"
+                      label="NGO Delivery QR Token"
+                      value={qrInput}
+                      onChange={(e) => setQrInput(e.target.value)}
+                      placeholder="Paste or scan NGO's 64-char delivery token"
+                    />
+                    <Button disabled={!qrInput.trim()} onClick={handleConfirmDelivery}>
+                      Confirm Final Delivery
+                    </Button>
+                  </>
+                )}
+                {selectedDelivery.status === 'DELIVERY_CONFIRMED' && (
+                  <p style={{ color: 'var(--color-forest)', fontWeight: 600 }}>
+                    ✓ This delivery has been verified and completed.
+                  </p>
+                )}
+              </div>
+            </Card>
+          </div>
+        )
+      ) : (
+        <Card title="Completed Deliveries">
+          {completedDeliveries.length === 0 ? (
+            <p style={{ color: 'var(--text-secondary)' }}>You haven&apos;t completed any deliveries yet.</p>
           ) : (
             <div className="table-wrap">
               <table className="editorial-table">
                 <thead>
                   <tr>
                     <th>Batch</th>
-                    <th>Pickup</th>
-                    <th>Drop-off</th>
-                    <th>Distance</th>
-                    <th>Action</th>
+                    <th>Route</th>
+                    <th>Delivered At</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {availableTasks.map((t) => (
-                    <tr key={t.id}>
-                      <td><strong>{t.title}</strong></td>
-                      <td>{t.pickupAddress}</td>
-                      <td>{t.deliveryAddress}</td>
-                      <td>{t.distanceKm} km</td>
-                      <td>
-                        <Button size="sm" onClick={() => handleAcceptTask(t)}>
-                          Accept Delivery
-                        </Button>
-                      </td>
+                  {completedDeliveries.map((d) => (
+                    <tr key={d.id}>
+                      <td><strong>{d.donation?.title || 'Delivery'}</strong></td>
+                      <td style={{ fontSize: '0.84rem' }}>{d.pickupAddress} → {d.deliveryAddress}</td>
+                      <td>{d.deliveredAt ? new Date(d.deliveredAt).toLocaleString() : '—'}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           )}
-        </Card>
-      )}
-
-      {section === 'history' && (
-        <Card title="Completed Deliveries" badge={<Badge tone="forest">9 Completed</Badge>}>
-          <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
-            All 9 completed deliveries verified with single-use cryptographic tokens.
-          </p>
         </Card>
       )}
     </DashboardLayout>

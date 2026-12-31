@@ -12,6 +12,8 @@ const {
   adminDonationsQuerySchema,
   adminDeliveriesQuerySchema,
   auditLogsQuerySchema,
+  userIdParamSchema,
+  blockUserSchema,
 } = require('../../validators/admin.validator');
 
 const router = express.Router();
@@ -30,11 +32,19 @@ router.get(
 );
 router.patch(
   '/users/:userId/status',
-  validate({ body: updateAccountStatusSchema }),
+  validate({ params: userIdParamSchema, body: updateAccountStatusSchema }),
   adminController.updateAccountStatus
 );
-router.patch('/users/:userId/block', adminController.blockUserForever);
-router.delete('/users/:userId', adminController.deleteUser);
+router.patch(
+  '/users/:userId/block',
+  validate({ params: userIdParamSchema, body: blockUserSchema }),
+  adminController.blockUserForever
+);
+router.delete(
+  '/users/:userId',
+  validate({ params: userIdParamSchema }),
+  adminController.deleteUser
+);
 
 // Verification (NGO, Donor & Volunteer) + verification history
 router.patch(

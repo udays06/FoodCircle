@@ -1,15 +1,20 @@
 import React from 'react';
 import Logo from './Logo';
 import { useAuth } from '../context/AuthContext';
+import { buildPath } from '../utils/router';
 
 export function Footer({ onNavigate }) {
   const { user } = useAuth();
   const role = user?.role;
   const isAdmin = role === 'ADMIN';
-  const handleNav = (page) => {
+
+  const handleLinkClick = (e, page) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+      return;
+    }
+    e.preventDefault();
     if (onNavigate) {
       onNavigate(page);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
 
@@ -23,7 +28,7 @@ export function Footer({ onNavigate }) {
               <strong style={{ fontSize: '1.12rem', letterSpacing: '-0.02em' }}>FoodCircle</strong>
             </div>
             <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', lineHeight: 1.5, maxWidth: '32ch' }}>
-              Surplus food donation and NGO coordination system. Connecting surplus food with those who need it through real-time matching and volunteer tracking.
+              Surplus food donation and NGO coordination platform connecting kitchens, verified NGOs, and volunteers with QR-verified handoffs.
             </p>
           </div>
 
@@ -31,35 +36,35 @@ export function Footer({ onNavigate }) {
             <div className="footer-col-title">Platform</div>
             <ul className="footer-link-list">
               <li>
-                <button type="button" onClick={() => handleNav('listings')}>
+                <a href={buildPath('listings')} onClick={(e) => handleLinkClick(e, 'listings')}>
                   Surplus Catalog
-                </button>
+                </a>
               </li>
               {(role === 'DONOR' || isAdmin) && (
                 <li>
-                  <button type="button" onClick={() => handleNav('donor-dashboard')}>
+                  <a href={buildPath('donor-dashboard')} onClick={(e) => handleLinkClick(e, 'donor-dashboard')}>
                     Donor Hub
-                  </button>
+                  </a>
                 </li>
               )}
               {(role === 'NGO' || isAdmin) && (
                 <li>
-                  <button type="button" onClick={() => handleNav('ngo-dashboard')}>
-                    NGO Recommendations
-                  </button>
+                  <a href={buildPath('ngo-dashboard')} onClick={(e) => handleLinkClick(e, 'ngo-dashboard')}>
+                    NGO Portal
+                  </a>
                 </li>
               )}
               {(role === 'VOLUNTEER' || isAdmin) && (
                 <li>
-                  <button type="button" onClick={() => handleNav('volunteer-dashboard')}>
-                    Volunteer &amp; Live Map
-                  </button>
+                  <a href={buildPath('volunteer-dashboard')} onClick={(e) => handleLinkClick(e, 'volunteer-dashboard')}>
+                    Volunteer Dispatch
+                  </a>
                 </li>
               )}
               <li>
-                <button type="button" onClick={() => handleNav('leaderboard')}>
+                <a href={buildPath('leaderboard')} onClick={(e) => handleLinkClick(e, 'leaderboard')}>
                   Donor Leaderboard
-                </button>
+                </a>
               </li>
             </ul>
           </div>
@@ -67,43 +72,54 @@ export function Footer({ onNavigate }) {
           <div>
             <div className="footer-col-title">Account</div>
             <ul className="footer-link-list">
-              {isAdmin && (
+              {user ? (
                 <>
                   <li>
-                    <button type="button" onClick={() => handleNav('admin-dashboard')}>
-                      Organization Verification
-                    </button>
+                    <a href={buildPath('notifications')} onClick={(e) => handleLinkClick(e, 'notifications')}>
+                      Notifications
+                    </a>
                   </li>
                   <li>
-                    <button type="button" onClick={() => handleNav('admin-dashboard')}>
-                      Audit Logs
-                    </button>
+                    <a href={buildPath('settings')} onClick={(e) => handleLinkClick(e, 'settings')}>
+                      Profile Settings
+                    </a>
+                  </li>
+                </>
+              ) : (
+                <>
+                  <li>
+                    <a href={buildPath('login')} onClick={(e) => handleLinkClick(e, 'login')}>
+                      Sign In
+                    </a>
+                  </li>
+                  <li>
+                    <a href={buildPath('signup')} onClick={(e) => handleLinkClick(e, 'signup')}>
+                      Register Organization
+                    </a>
                   </li>
                 </>
               )}
-              <li>
-                <button type="button" onClick={() => handleNav('settings')}>
-                  Profile Settings
-                </button>
-              </li>
+              {isAdmin && (
+                <li>
+                  <a href={buildPath('admin-dashboard')} onClick={(e) => handleLinkClick(e, 'admin-dashboard')}>
+                    Admin Governance
+                  </a>
+                </li>
+              )}
             </ul>
           </div>
 
           <div>
-            <div className="footer-col-title">Support</div>
-            <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-              Dispatch Support: <strong>+91 (80) 2345-FOOD</strong>
+            <div className="footer-col-title">Food Safety Notice</div>
+            <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+              Listings and matching scores organize donor-reported details only. They do not certify food safety. Always perform physical inspection on pickup and delivery.
             </p>
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', marginTop: '0.5rem', fontSize: '0.8rem', color: 'var(--color-forest)' }}>
-              <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: 'currentColor' }}></span>
-              All systems operational
-            </div>
           </div>
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', flexWrap: 'wrap', gap: '0.75rem', borderTop: '1px solid var(--border-color)', paddingTop: '1.25rem', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-          <span>FoodCircle &copy; {new Date().getFullYear()} • Food Rescue &amp; NGO Coordination</span>
-          <span>Fast, direct food rescue coordination</span>
+          <span>FoodCircle &copy; {new Date().getFullYear()} • Surplus Food Rescue &amp; NGO Coordination</span>
+          <span>Transparent matching &bull; Single-use QR handoffs</span>
         </div>
       </div>
     </footer>

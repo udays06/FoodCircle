@@ -2,7 +2,6 @@ import React, { useState, useEffect, useCallback } from 'react';
 import DashboardLayout from '../layouts/DashboardLayout';
 import { Card, Badge, Button, Input, Modal } from '../components/ui';
 import * as adminService from '../services/adminService';
-import { syncFromDatabase } from '../data/store';
 
 function getProfileInfo(user) {
   if (user.role === 'NGO' && user.ngoProfile) {
@@ -108,7 +107,6 @@ export function AdminDashboardPage() {
       }
       showSuccess(`${targetUser.role} "${info.displayName}" marked as ${status}.`);
       await loadAll();
-      syncFromDatabase();
     } catch (err) {
       showError(err.message || 'Failed to update verification status.');
     }
@@ -131,7 +129,6 @@ export function AdminDashboardPage() {
       setActionModal(null);
       setBlockReason('');
       await loadAll();
-      syncFromDatabase();
     } catch (err) {
       showError(err.message || 'Action failed.');
     } finally {

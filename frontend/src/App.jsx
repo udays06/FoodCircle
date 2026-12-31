@@ -1,7 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { io } from 'socket.io-client';
 import { ThemeProvider } from './context/ThemeContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
-import { syncFromDatabase } from './data/store';
+import * as notificationService from './services/notificationService';
+import { parseLocation, buildPath } from './utils/router';
 import MainLayout from './layouts/MainLayout';
 import { PageContainer, Card, Button } from './components/ui';
 import LandingPage from './pages/LandingPage';
@@ -15,6 +17,7 @@ import DonationListingPage from './pages/DonationListingPage';
 import DonationDetailsPage from './pages/DonationDetailsPage';
 import ProfileSettingsPage from './pages/ProfileSettingsPage';
 import LeaderboardPage from './pages/LeaderboardPage';
+import NotificationsPage from './pages/NotificationsPage';
 import './styles/App.css';
 
 function AccessRestricted({ requiredRole, onNavigate, isAuthenticated }) {
@@ -45,22 +48,86 @@ function AccessRestricted({ requiredRole, onNavigate, isAuthenticated }) {
   );
 }
 
-function AppContent() {
-  const { user } = useAuth();
-  const [currentPage, setCurrentPage] = useState('landing');
-  const [selectedDonationId, setSelectedDonationId] = useState('fc-batch-101');
+function SessionLoading() {
+  return (
+    <PageContainer eyebrow="FoodCircle" title="Checking session...">
+      <Card>
+        <p style={{ fontSize: '0.92rem', color: 'var(--text-secondary)' }}>
+          Verifying your authenticated session.
+        </p>
+      </Card>
+    </PageContainer>
+  );
+}
 
+function AppContent() {
+  const { user, isLoading } = useAuth();
+  const initialRoute =
+    typeof window !== 'undefined' ? parseLocation(window.location.pathname) : { page: 'landing', param: null };
+  const [currentPage, setCurrentPage] = useState(initialRoute.page);
+  const [selectedDonationId, setSelectedDonationId] = useState(initialRoute.param);
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  // Sync with browser back / forward buttons
   useEffect(() => {
-    syncFromDatabase();
+    const handlePopState = () => {
+      const next = parseLocation(window.location.pathname);
+      setCurrentPage(next.page);
+      setSelectedDonationId(next.param);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  const handleNavigate = (page, donationId = null) => {
-    if (donationId) {
+  // Load unread notifications & subscribe to real-time updates when authenticated
+  useEffect(() => {
+    if (!user) {
+      setUnreadCount(0);
+      return () => {};
+    }
+
+    let cancelled = false;
+    notificationService
+      .getUnreadCount()
+      .then((res) => {
+        if (!cancelled) setUnreadCount(res?.unreadCount ?? 0);
+      })
+      .catch(() => {});
+
+    const socketOrigin =
+      import.meta.env.VITE_SOCKET_URL ||
+      (typeof window !== 'undefined' ? window.location.origin : '');
+    const socket = io(socketOrigin, {
+      withCredentials: true,
+      transports: ['websocket', 'polling'],
+      autoConnect: true,
+    });
+
+    socket.on('notification:new', () => {
+      if (!cancelled) {
+        setUnreadCount((prev) => prev + 1);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      socket.disconnect();
+    };
+  }, [user]);
+
+  const handleNavigate = useCallback((page, donationId = null) => {
+    const nextPath = buildPath(page, donationId);
+    if (typeof window !== 'undefined' && window.location.pathname !== nextPath) {
+      window.history.pushState({ page, donationId }, '', nextPath);
+    }
+    if (page === 'details') {
       setSelectedDonationId(donationId);
     }
     setCurrentPage(page);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, []);
 
   const role = user?.role;
   const isAuthenticated = Boolean(user);
@@ -72,6 +139,7 @@ function AppContent() {
       case 'login':
         return <LoginPage onNavigate={handleNavigate} />;
       case 'donor-dashboard':
+        if (isLoading) return <SessionLoading />;
         if (role !== 'DONOR' && role !== 'ADMIN') {
           return (
             <AccessRestricted
@@ -83,6 +151,7 @@ function AppContent() {
         }
         return <DonorDashboardPage onNavigate={handleNavigate} />;
       case 'ngo-dashboard':
+        if (isLoading) return <SessionLoading />;
         if (role !== 'NGO' && role !== 'ADMIN') {
           return (
             <AccessRestricted
@@ -94,6 +163,7 @@ function AppContent() {
         }
         return <NgoDashboardPage onNavigate={handleNavigate} />;
       case 'volunteer-dashboard':
+        if (isLoading) return <SessionLoading />;
         if (role !== 'VOLUNTEER' && role !== 'ADMIN') {
           return (
             <AccessRestricted
@@ -104,9 +174,8 @@ function AppContent() {
           );
         }
         return <VolunteerDashboardPage onNavigate={handleNavigate} />;
-      case 'leaderboard':
-        return <LeaderboardPage onNavigate={handleNavigate} />;
       case 'admin-dashboard':
+        if (isLoading) return <SessionLoading />;
         if (role !== 'ADMIN') {
           return (
             <AccessRestricted
@@ -117,6 +186,20 @@ function AppContent() {
           );
         }
         return <AdminDashboardPage onNavigate={handleNavigate} />;
+      case 'notifications':
+        if (isLoading) return <SessionLoading />;
+        if (!isAuthenticated) {
+          return (
+            <AccessRestricted
+              requiredRole="authenticated"
+              isAuthenticated={false}
+              onNavigate={handleNavigate}
+            />
+          );
+        }
+        return <NotificationsPage onUnreadChange={setUnreadCount} />;
+      case 'leaderboard':
+        return <LeaderboardPage onNavigate={handleNavigate} />;
       case 'listings':
         return <DonationListingPage onNavigate={handleNavigate} />;
       case 'details':
@@ -127,6 +210,7 @@ function AppContent() {
           />
         );
       case 'settings':
+        if (isLoading) return <SessionLoading />;
         return <ProfileSettingsPage onNavigate={handleNavigate} />;
       case 'landing':
       default:
@@ -135,7 +219,11 @@ function AppContent() {
   };
 
   return (
-    <MainLayout currentPage={currentPage} onNavigate={handleNavigate}>
+    <MainLayout
+      currentPage={currentPage}
+      onNavigate={handleNavigate}
+      unreadCount={unreadCount}
+    >
       {renderPage()}
     </MainLayout>
   );

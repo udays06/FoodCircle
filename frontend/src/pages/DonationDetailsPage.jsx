@@ -1,60 +1,155 @@
 import React, { useState, useEffect } from 'react';
-import { PageContainer, Card, Badge, Button, Modal } from '../components/ui';
+import { PageContainer, Card, Badge, Button, Input, Modal } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
-import {
-  getStoredDonations,
-  getStoredRequests,
-  addStoredRequest,
-  updateStoredDonationStatus,
-} from '../data/store';
+import * as catalogService from '../services/catalogService';
+import * as donationService from '../services/donationService';
 
 export function DonationDetailsPage({ donationId, onNavigate }) {
   const { user } = useAuth();
-  const donations = getStoredDonations();
-  const donation = donations.find((d) => d.id === donationId) || donations[0];
-  const [isRequested, setIsRequested] = useState(false);
-  const [modalOpen, setModalOpen] = useState(false);
+  const [donation, setDonation] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [feedback, setFeedback] = useState('');
+
+  // Request allocation state (for NGOs)
+  const [requestNotes, setRequestNotes] = useState('');
+  const [requestQty, setRequestQty] = useState('');
+  const [requesting, setRequesting] = useState(false);
+
+  // Safety report modal state
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportReason, setReportReason] = useState('');
+  const [reportDetails, setReportDetails] = useState('');
+  const [reporting, setReporting] = useState(false);
 
   useEffect(() => {
-    const existing = getStoredRequests().some(
-      (r) => r.donationId === donation.id || r.batch === donation.title
-    );
-    if (existing || donation.status === 'REQUESTED' || donation.status === 'ACCEPTED') {
-      setIsRequested(true);
+    if (!donationId) {
+      setError('No donation ID specified.');
+      setLoading(false);
+      return () => {};
     }
-  }, [donation.id, donation.title, donation.status]);
 
-  const handleClaim = () => {
-    setIsRequested(true);
-    addStoredRequest({
-      id: `req-${Date.now()}`,
-      donationId: donation.id,
-      batch: donation.title,
-      ngoName: user?.organizationName || 'Asha Kiran Food Relief Hub',
-      servings: donation.quantity || 50,
-      sla: `~${donation.slaMinutes || 30} mins`,
-      status: 'PENDING',
-    });
-    updateStoredDonationStatus(donation.id, 'REQUESTED');
-    setModalOpen(true);
+    let cancelled = false;
+    setLoading(true);
+    setError('');
+    catalogService
+      .getPublicDonationById(donationId)
+      .then((res) => {
+        if (!cancelled) {
+          setDonation(res?.donation || null);
+          setRequestQty(res?.donation?.quantity ? String(res.donation.quantity) : '');
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err.message || 'Donation batch not found.');
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [donationId]);
+
+  const handleRequestSubmit = async (e) => {
+    e.preventDefault();
+    if (!donation) return;
+    setRequesting(true);
+    setError('');
+    setFeedback('');
+    try {
+      await donationService.requestDonation(donation.id, {
+        requestedQuantity: requestQty ? Number(requestQty) : undefined,
+        notes: requestNotes.trim() || undefined,
+      });
+      setFeedback('Allocation request submitted to the donor.');
+      setRequestNotes('');
+    } catch (err) {
+      setError(err.message || 'Unable to submit allocation request.');
+    } finally {
+      setRequesting(false);
+    }
   };
+
+  const handleReportSubmit = async (e) => {
+    e.preventDefault();
+    if (!donation || !reportReason.trim()) return;
+    setReporting(true);
+    setError('');
+    try {
+      await donationService.reportDonation(donation.id, {
+        reason: reportReason.trim(),
+        details: reportDetails.trim() || undefined,
+      });
+      setReportOpen(false);
+      setReportReason('');
+      setReportDetails('');
+      setFeedback('Safety report submitted for administrator review.');
+    } catch (err) {
+      setError(err.message || 'Unable to submit report.');
+    } finally {
+      setReporting(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <PageContainer eyebrow="Batch Details" title="Loading donation...">
+        <Card>
+          <p style={{ color: 'var(--text-secondary)' }}>Fetching live batch information.</p>
+        </Card>
+      </PageContainer>
+    );
+  }
+
+  if (!donation) {
+    return (
+      <PageContainer eyebrow="Batch Details" title="Donation Not Found">
+        <Card>
+          <p style={{ color: 'var(--text-secondary)', marginBottom: '1rem' }}>
+            {error || 'This surplus food batch may have been removed or the link is invalid.'}
+          </p>
+          <Button variant="secondary" onClick={() => onNavigate('listings')}>
+            ← Back to Catalog
+          </Button>
+        </Card>
+      </PageContainer>
+    );
+  }
+
+  const canRequest = user?.role === 'NGO' && ['AVAILABLE', 'REQUESTED'].includes(donation.status);
+  const canReport = Boolean(user && ['DONOR', 'NGO', 'VOLUNTEER'].includes(user.role));
 
   return (
     <PageContainer
       eyebrow={`Surplus Batch • ${donation.category}`}
       title={donation.title}
-      subtitle={`Posted by ${donation.donorName} • ${donation.pickupAddress}`}
+      subtitle={`Published by ${donation.donorName} • ${donation.pickupArea}`}
       actions={
-        <div style={{ display: 'flex', gap: '0.5rem' }}>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
           <Button variant="secondary" onClick={() => onNavigate('listings')}>
             ← Back to Catalog
           </Button>
-          <Button disabled={isRequested} onClick={handleClaim}>
-            {isRequested ? '✓ Allocation Requested' : 'Claim Batch'}
-          </Button>
+          {canReport && (
+            <Button variant="ghost" onClick={() => setReportOpen(true)}>
+              Report Safety Issue
+            </Button>
+          )}
         </div>
       }
     >
+      {error && (
+        <div className="fc-alert fc-alert-error" style={{ marginBottom: '1rem' }}>
+          ⚠ {error}
+        </div>
+      )}
+      {feedback && (
+        <div className="fc-alert fc-alert-success" style={{ marginBottom: '1rem' }}>
+          ✓ {feedback}
+        </div>
+      )}
+
       <div className="grid-2">
         <div className="form-stack">
           <Card
@@ -65,88 +160,135 @@ export function DonationDetailsPage({ donationId, onNavigate }) {
               </Badge>
             }
           >
+            {donation.imageUrl && (
+              <div style={{ marginBottom: '1rem' }}>
+                <img
+                  src={donation.imageUrl}
+                  alt={donation.title}
+                  style={{ width: '100%', maxHeight: '260px', objectFit: 'cover', borderRadius: 'var(--radius-sm)' }}
+                />
+                <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>
+                  Reference image only — images do not certify food safety.
+                </div>
+              </div>
+            )}
+
             <div style={{ display: 'grid', gap: '0.65rem', fontSize: '0.92rem' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.4rem' }}>
                 <span style={{ color: 'var(--text-secondary)' }}>Quantity:</span>
-                <strong>{donation.quantity} {donation.unit} ({donation.dietary})</strong>
+                <strong>{donation.quantity} {donation.unit}</strong>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.4rem' }}>
-                <span style={{ color: 'var(--text-secondary)' }}>Holding Temperature:</span>
-                <span style={{ color: 'var(--color-forest)', fontWeight: 600 }}>{donation.holdingTemp}</span>
+                <span style={{ color: 'var(--text-secondary)' }}>Dietary Info:</span>
+                <strong>{donation.dietary}</strong>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.4rem' }}>
                 <span style={{ color: 'var(--text-secondary)' }}>Prepared At:</span>
-                <strong>{donation.preparedAt}</strong>
+                <strong>{new Date(donation.preparedAt).toLocaleString()}</strong>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.4rem' }}>
                 <span style={{ color: 'var(--text-secondary)' }}>Expires:</span>
                 <span style={{ color: donation.urgency === 'CRITICAL' ? 'var(--color-saffron)' : 'inherit', fontWeight: 600 }}>
-                  {donation.expiresAt} ({donation.hoursRemaining}h remaining)
+                  {new Date(donation.expiresAt).toLocaleString()} ({donation.hoursRemaining}h left)
                 </span>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.4rem' }}>
-                <span style={{ color: 'var(--text-secondary)' }}>Target Dispatch:</span>
-                <strong>~{donation.slaMinutes} minutes</strong>
-              </div>
-              <div>
-                <span style={{ color: 'var(--text-secondary)' }}>Pickup Location:</span>
-                <div style={{ marginTop: '0.2rem', fontWeight: 600 }}>{donation.pickupAddress}</div>
-                <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>{donation.distanceKm} km from central hub</div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: 'var(--text-secondary)' }}>Pickup Area:</span>
+                <strong>{donation.pickupArea}</strong>
               </div>
             </div>
 
-            <div style={{ display: 'flex', gap: '0.75rem', marginTop: '1.25rem', flexWrap: 'wrap' }}>
-              <Button disabled={isRequested} onClick={handleClaim}>
-                {isRequested ? '✓ Allocation Requested' : 'Claim This Batch'}
-              </Button>
-              <Button
-                variant="secondary"
-                onClick={() => onNavigate('ngo-dashboard')}
-              >
-                View Match Recommendations
-              </Button>
-            </div>
+            {donation.description && (
+              <p style={{ marginTop: '1rem', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
+                {donation.description}
+              </p>
+            )}
           </Card>
 
-          <Card title="Packaging &amp; Storage">
-            <div style={{ display: 'grid', gap: '0.55rem', fontSize: '0.9rem' }}>
+          <Card title="Packaging, Storage &amp; Allergens">
+            <div style={{ display: 'grid', gap: '0.6rem', fontSize: '0.9rem' }}>
               <div>
                 <strong>Packaging:</strong>
-                <div style={{ color: 'var(--text-secondary)', marginTop: '0.15rem' }}>{donation.packagingInfo}</div>
+                <div style={{ color: 'var(--text-secondary)' }}>{donation.packagingInfo || 'Not provided'}</div>
               </div>
               <div>
                 <strong>Storage Requirements:</strong>
-                <div style={{ color: 'var(--text-secondary)', marginTop: '0.15rem' }}>{donation.storageRequirements}</div>
+                <div style={{ color: 'var(--text-secondary)' }}>{donation.storageRequirements || 'Not provided'}</div>
               </div>
-              {donation.allergenInfo && (
-                <div>
-                  <strong>Allergen Notice:</strong>
-                  <div style={{ color: 'var(--text-secondary)', marginTop: '0.15rem' }}>{donation.allergenInfo}</div>
-                </div>
-              )}
+              <div>
+                <strong>Allergen Notice:</strong>
+                <div style={{ color: 'var(--text-secondary)' }}>{donation.allergenInfo || 'None reported by donor'}</div>
+              </div>
             </div>
           </Card>
         </div>
 
         <div className="form-stack">
-          <Card title="Pickup &amp; Delivery Coordination">
-            <div style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
-              <p style={{ marginBottom: '0.75rem' }}>
-                Every batch follows a transparent, two-step handover between donor, volunteer, and recipient NGO:
+          {canRequest ? (
+            <Card title="Request Allocation (NGO)">
+              <form onSubmit={handleRequestSubmit} className="form-stack">
+                <Input
+                  id="req-qty"
+                  type="number"
+                  min={1}
+                  max={donation.quantity}
+                  label={`Requested Quantity (max ${donation.quantity} ${donation.unit})`}
+                  value={requestQty}
+                  onChange={(e) => setRequestQty(e.target.value)}
+                />
+                <Input
+                  id="req-notes"
+                  label="Notes for Donor (optional)"
+                  value={requestNotes}
+                  onChange={(e) => setRequestNotes(e.target.value)}
+                  placeholder="Expected pickup window, containers, or team details..."
+                />
+                <Button type="submit" disabled={requesting}>
+                  {requesting ? 'Submitting Request...' : 'Submit Allocation Request'}
+                </Button>
+              </form>
+            </Card>
+          ) : (
+            <Card title="Requesting This Batch">
+              <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', marginBottom: '0.9rem' }}>
+                {user
+                  ? user.role === 'NGO'
+                    ? `This batch is currently ${donation.status} and cannot accept new requests.`
+                    : 'Only verified NGO accounts can request food batch allocations.'
+                  : 'Sign in with a verified NGO account to request this batch.'}
               </p>
-              <div style={{ display: 'grid', gap: '0.65rem', fontSize: '0.84rem' }}>
-                <div className="info-strip">
-                  <strong>1. Pickup Confirmation</strong>
-                  <div style={{ color: 'var(--text-secondary)', marginTop: '0.15rem' }}>
-                    The volunteer confirms collection directly from the donor kitchen before departure.
-                  </div>
+              {!user && (
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <Button onClick={() => onNavigate('login')}>Sign In</Button>
+                  <Button variant="secondary" onClick={() => onNavigate('signup')}>Register NGO</Button>
                 </div>
-                <div className="info-strip">
-                  <strong>2. Delivery Confirmation</strong>
-                  <div style={{ color: 'var(--text-secondary)', marginTop: '0.15rem' }}>
-                    The recipient NGO confirms physical handover and updates the delivery status.
-                  </div>
-                </div>
+              )}
+            </Card>
+          )}
+
+          <Card title="Safety Notices &amp; Disclaimers">
+            {donation.safetyWarnings?.length > 0 ? (
+              <ul style={{ paddingLeft: '1.1rem', display: 'grid', gap: '0.45rem', fontSize: '0.86rem', color: 'var(--text-secondary)' }}>
+                {donation.safetyWarnings.map((w, idx) => (
+                  <li key={idx}>{w}</li>
+                ))}
+              </ul>
+            ) : (
+              <p style={{ fontSize: '0.86rem', color: 'var(--text-secondary)' }}>
+                Food safety details are donor-reported. Perform physical inspection at handover.
+              </p>
+            )}
+          </Card>
+
+          <Card title="Two-Step QR Handover">
+            <div style={{ display: 'grid', gap: '0.6rem', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+              <div className="info-strip">
+                <strong>1. Pickup Verification</strong>
+                <div>Donor shares a single-use pickup QR code with the assigned volunteer.</div>
+              </div>
+              <div className="info-strip">
+                <strong>2. Delivery Verification</strong>
+                <div>NGO shares a single-use delivery QR code upon arrival and inspection.</div>
               </div>
             </div>
           </Card>
@@ -154,17 +296,35 @@ export function DonationDetailsPage({ donationId, onNavigate }) {
       </div>
 
       <Modal
-        isOpen={modalOpen}
-        onClose={() => setModalOpen(false)}
-        title="Allocation Request Submitted"
+        isOpen={reportOpen}
+        onClose={() => setReportOpen(false)}
+        title="Report Food Safety or Compliance Issue"
         footer={
-          <Button onClick={() => setModalOpen(false)}>Done</Button>
+          <div style={{ display: 'flex', gap: '0.5rem' }}>
+            <Button variant="secondary" onClick={() => setReportOpen(false)}>Cancel</Button>
+            <Button disabled={reporting || !reportReason.trim()} onClick={handleReportSubmit}>
+              {reporting ? 'Submitting...' : 'Submit Report'}
+            </Button>
+          </div>
         }
       >
-        <p style={{ fontSize: '0.92rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-          Your request for <strong>{donation.title}</strong> has been placed.
-          The donor and volunteer fleet will coordinate the pickup.
-        </p>
+        <form onSubmit={handleReportSubmit} className="form-stack">
+          <Input
+            id="report-reason"
+            label="Reason"
+            value={reportReason}
+            onChange={(e) => setReportReason(e.target.value)}
+            placeholder="e.g. Expired food, missing allergen info, unsafe storage"
+            required
+          />
+          <Input
+            id="report-details"
+            label="Additional Details (optional)"
+            value={reportDetails}
+            onChange={(e) => setReportDetails(e.target.value)}
+            placeholder="Provide context for administrators..."
+          />
+        </form>
       </Modal>
     </PageContainer>
   );

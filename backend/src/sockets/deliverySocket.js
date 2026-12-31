@@ -70,8 +70,8 @@ function initializeSocketIO(httpServer) {
         },
       });
 
-      if (!user || !user.isActive) {
-        return next(new Error('User account is invalid or deactivated'));
+      if (!user || !user.isActive || user.isBlockedForever) {
+        return next(new Error('User account is invalid, blocked, or deactivated'));
       }
 
       socket.user = user;

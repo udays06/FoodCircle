@@ -1,14 +1,16 @@
 import React, { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import { escapeHtml } from '../utils/escapeHtml';
 
 function createPinIcon(emoji, bgColor, label, isPulsing = false) {
+  const safeLabel = label ? escapeHtml(label) : '';
   return L.divIcon({
     className: 'fc-map-pin-wrapper',
     html: `
-      <div class="fc-map-pin ${isPulsing ? 'fc-map-pin-pulse' : ''}" style="background:${bgColor};">
+      <div class="fc-map-pin ${isPulsing ? 'fc-map-pin-pulse' : ''}" style="background:${escapeHtml(bgColor)};">
         <span class="fc-map-pin-emoji">${emoji}</span>
-        ${label ? `<span class="fc-map-pin-label">${label}</span>` : ''}
+        ${safeLabel ? `<span class="fc-map-pin-label">${safeLabel}</span>` : ''}
       </div>
     `,
     iconSize: [36, 36],
@@ -32,7 +34,7 @@ export function DeliveryMap({
   const mapInstanceRef = useRef(null);
   const staticLayersRef = useRef([]);
   const volunteerMarkerRef = useRef(null);
-  const hasFittedBoundsRef = useRef(false);
+  const fittedRouteKeyRef = useRef('');
 
   // Initialize map once
   useEffect(() => {
@@ -76,7 +78,7 @@ export function DeliveryMap({
         mapInstanceRef.current.remove();
         mapInstanceRef.current = null;
         volunteerMarkerRef.current = null;
-        hasFittedBoundsRef.current = false;
+        fittedRouteKeyRef.current = '';
       }
     };
   }, []);
@@ -98,8 +100,8 @@ export function DeliveryMap({
         .bindPopup(
           `<div style="font-family:Inter,sans-serif;font-size:13px;">
             <strong style="color:#06571a;">Pickup Kitchen</strong><br/>
-            <span>${pickup.name || 'Donor Kitchen'}</span><br/>
-            <small style="color:#475569;">${pickup.address || ''}</small>
+            <span>${escapeHtml(pickup.name || 'Donor Kitchen')}</span><br/>
+            <small style="color:#475569;">${escapeHtml(pickup.address || '')}</small>
           </div>`
         )
         .addTo(map);
@@ -114,8 +116,8 @@ export function DeliveryMap({
         .bindPopup(
           `<div style="font-family:Inter,sans-serif;font-size:13px;">
             <strong style="color:#ea580c;">Recipient NGO</strong><br/>
-            <span>${delivery.name || 'Community Kitchen'}</span><br/>
-            <small style="color:#475569;">${delivery.address || ''}</small>
+            <span>${escapeHtml(delivery.name || 'Community Kitchen')}</span><br/>
+            <small style="color:#475569;">${escapeHtml(delivery.address || '')}</small>
           </div>`
         )
         .addTo(map);
@@ -144,13 +146,14 @@ export function DeliveryMap({
       }
     }
 
-    if (!hasFittedBoundsRef.current && bounds.length > 0) {
+    const routeKey = `${pickup?.lat ?? ''},${pickup?.lng ?? ''}|${delivery?.lat ?? ''},${delivery?.lng ?? ''}`;
+    if (bounds.length > 0 && fittedRouteKeyRef.current !== routeKey) {
       if (bounds.length > 1) {
         map.fitBounds(bounds, { padding: [48, 48] });
       } else {
         map.setView(bounds[0], 14);
       }
-      hasFittedBoundsRef.current = true;
+      fittedRouteKeyRef.current = routeKey;
     }
   }, [pickup, delivery, route]);
 

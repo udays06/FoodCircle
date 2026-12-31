@@ -1,248 +1,295 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import DashboardLayout from '../layouts/DashboardLayout';
 import { Card, Badge, Button, Input, Select, Modal } from '../components/ui';
+import QrCodeDisplay from '../components/QrCodeDisplay';
 import { useAuth } from '../context/AuthContext';
-import {
-  getStoredDonations,
-  addStoredDonation,
-  getStoredRequests,
-  updateStoredRequest,
-  updateStoredDonationStatus,
-  createDeliveryFromAcceptance,
-} from '../data/store';
+import * as donationService from '../services/donationService';
+import * as deliveryService from '../services/deliveryService';
+import * as matchingService from '../services/matchingService';
+
+const DEFAULT_EXPIRY = () => {
+  const dt = new Date(Date.now() + 6 * 60 * 60 * 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+};
 
 export function DonorDashboardPage({ onNavigate }) {
   const { user } = useAuth();
-  const donorOrg = user?.role === 'DONOR' && user?.organizationName ? user.organizationName : 'Saffron Courtyard Banquets';
+  const isDonor = user?.role === 'DONOR';
   const [section, setSection] = useState('overview');
   const [donations, setDonations] = useState([]);
-  const [requests, setRequests] = useState([]);
-  const [showModal, setShowModal] = useState(false);
+  const [deliveries, setDeliveries] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+
+  // Create batch modal state
+  const [showModal, setShowModal] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [imageFile, setImageFile] = useState(null);
   const [newBatch, setNewBatch] = useState({
     title: '',
-    category: 'Cooked Meals',
-    dietary: 'Pure Veg',
+    description: '',
+    foodCategory: 'Cooked Meals',
     quantity: '',
     unit: 'servings',
-    hoursRemaining: '4',
-    pickupAddress: user?.address || '42 Residency Road, Central Ward, Bengaluru',
-    holdingTemp: '65°C Hot Holding',
-    storageRequirements: 'Store in insulated containers',
+    expiresAt: DEFAULT_EXPIRY(),
+    pickupAddress: user?.address || '',
+    packagingInfo: '',
+    allergenInfo: '',
+    storageRequirements: '',
+  });
+  const [checklist, setChecklist] = useState({
+    properlyPackaged: false,
+    storedAtSafeTemp: false,
+    withinSafeConsumptionWindow: false,
+    noSpoilageSigns: false,
   });
 
+  // Recommendations modal
+  const [recModal, setRecModal] = useState(null); // { donation, items, loading }
+
+  const showSuccess = (msg) => {
+    setErrorMsg('');
+    setFeedback(msg);
+    setTimeout(() => setFeedback(''), 4500);
+  };
+
+  const showError = (msg) => {
+    setFeedback('');
+    setErrorMsg(msg);
+    setTimeout(() => setErrorMsg(''), 5500);
+  };
+
+  const loadData = useCallback(async () => {
+    if (!isDonor) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    try {
+      const [donRes, delRes] = await Promise.all([
+        donationService.getDonorDonations(),
+        deliveryService.getMyDeliveries(),
+      ]);
+      setDonations(donRes?.donations || []);
+      setDeliveries(delRes?.deliveries || []);
+    } catch (err) {
+      showError(err.message || 'Failed to load donor data.');
+    } finally {
+      setLoading(false);
+    }
+  }, [isDonor]);
+
   useEffect(() => {
-    const sync = () => {
-      setDonations(getStoredDonations());
-      setRequests(getStoredRequests());
-    };
-    sync();
-    window.addEventListener('fc-store-updated', sync);
-    window.addEventListener('storage', sync);
-    return () => {
-      window.removeEventListener('fc-store-updated', sync);
-      window.removeEventListener('storage', sync);
-    };
-  }, []);
+    loadData();
+  }, [loadData]);
+
+  const incomingRequests = donations.flatMap((d) =>
+    (d.requests || []).map((req) => ({ ...req, donation: d }))
+  );
+  const pendingRequests = incomingRequests.filter((r) => r.status === 'PENDING');
+  const activeDonations = donations.filter((d) => ['AVAILABLE', 'REQUESTED'].includes(d.status));
+  const acceptedDonations = donations.filter((d) =>
+    ['ACCEPTED', 'ASSIGNED', 'PICKED_UP', 'IN_TRANSIT'].includes(d.status)
+  );
+  const completedDonations = donations.filter((d) => d.status === 'DELIVERED');
+  const totalDeliveredUnits = completedDonations.reduce((sum, d) => sum + (Number(d.quantity) || 0), 0);
+
+  const handleCreateDonation = async (e) => {
+    e.preventDefault();
+    const allChecked = Object.values(checklist).every(Boolean);
+    if (!allChecked) {
+      showError('Please confirm all 4 food safety checklist items before publishing.');
+      return;
+    }
+
+    setSubmitting(true);
+    setErrorMsg('');
+    try {
+      const formData = new FormData();
+      formData.append('title', newBatch.title.trim());
+      if (newBatch.description.trim()) formData.append('description', newBatch.description.trim());
+      formData.append('foodCategory', newBatch.foodCategory);
+      formData.append('quantity', String(Number(newBatch.quantity)));
+      formData.append('unit', newBatch.unit.trim());
+      formData.append('expiresAt', new Date(newBatch.expiresAt).toISOString());
+      formData.append('pickupAddress', newBatch.pickupAddress.trim());
+      formData.append('packagingInfo', newBatch.packagingInfo.trim());
+      if (newBatch.allergenInfo.trim()) formData.append('allergenInfo', newBatch.allergenInfo.trim());
+      formData.append('storageRequirements', newBatch.storageRequirements.trim());
+      formData.append('safetyChecklist', JSON.stringify(checklist));
+      if (imageFile) formData.append('image', imageFile);
+
+      await donationService.createDonation(formData);
+      setShowModal(false);
+      setImageFile(null);
+      setNewBatch({
+        title: '',
+        description: '',
+        foodCategory: 'Cooked Meals',
+        quantity: '',
+        unit: 'servings',
+        expiresAt: DEFAULT_EXPIRY(),
+        pickupAddress: user?.address || '',
+        packagingInfo: '',
+        allergenInfo: '',
+        storageRequirements: '',
+      });
+      setChecklist({
+        properlyPackaged: false,
+        storedAtSafeTemp: false,
+        withinSafeConsumptionWindow: false,
+        noSpoilageSigns: false,
+      });
+      showSuccess('Surplus food batch published to the live network.');
+      await loadData();
+    } catch (err) {
+      showError(err.message || 'Failed to publish donation batch.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleRespond = async (requestId, action) => {
+    try {
+      await donationService.respondToRequest(requestId, action);
+      showSuccess(action === 'ACCEPT' ? 'Request accepted. The NGO can now dispatch a volunteer.' : 'Request declined.');
+      await loadData();
+    } catch (err) {
+      showError(err.message || 'Failed to update request.');
+    }
+  };
+
+  const handleCancelDonation = async (donationId) => {
+    try {
+      await donationService.cancelDonation(donationId);
+      showSuccess('Donation batch cancelled.');
+      await loadData();
+    } catch (err) {
+      showError(err.message || 'Unable to cancel donation.');
+    }
+  };
+
+  const handleOpenRecommendations = async (donation) => {
+    setRecModal({ donation, items: [], loading: true });
+    try {
+      const res = await matchingService.getRecommendedNgosForDonation(donation.id);
+      setRecModal({ donation, items: res?.recommendations || [], loading: false });
+    } catch (err) {
+      setRecModal(null);
+      showError(err.message || 'Unable to compute NGO matches.');
+    }
+  };
+
+  if (!isDonor) {
+    return (
+      <DashboardLayout
+        roleLabel="Donor"
+        title="Donor Hub"
+        subtitle="Manage surplus food batches and incoming NGO requests."
+        sidebarItems={[]}
+        activeSection="overview"
+        onSectionChange={() => {}}
+        metrics={[]}
+      >
+        <Card title="Donor Account Required">
+          <p style={{ fontSize: '0.92rem', color: 'var(--text-secondary)', marginBottom: '1rem' }}>
+            Publishing donations and responding to NGO requests are restricted to authenticated Donor accounts.
+          </p>
+          <Button variant="secondary" onClick={() => onNavigate('admin-dashboard')}>
+            Go to Admin Panel
+          </Button>
+        </Card>
+      </DashboardLayout>
+    );
+  }
 
   const sidebarItems = [
-    { id: 'overview', label: 'Active Listings', count: donations.length },
-    { id: 'requests', label: 'Incoming Requests', count: requests.filter((r) => r.status === 'PENDING').length },
-    { id: 'history', label: 'Completed Deliveries', count: 14 },
+    { id: 'overview', label: 'Active Listings', count: activeDonations.length },
+    { id: 'requests', label: 'Incoming Requests', count: pendingRequests.length },
+    { id: 'deliveries', label: 'Pickup QR & Handoffs', count: deliveries.length },
+    { id: 'history', label: 'Completed Deliveries', count: completedDonations.length },
   ];
 
   const metrics = [
-    { label: 'Active Listings', value: String(donations.length), note: 'Available or requested' },
-    { label: 'Pending Requests', value: String(requests.filter((r) => r.status === 'PENDING').length), note: 'Awaiting your decision' },
-    { label: 'Accepted Batches', value: String(donations.filter((d) => d.status === 'ACCEPTED').length), note: 'Ready for courier' },
-    { label: 'Meals Donated', value: '820', note: 'Cumulative to date' },
+    { label: 'Active Listings', value: String(activeDonations.length), note: 'Available or requested' },
+    { label: 'Pending Requests', value: String(pendingRequests.length), note: 'Awaiting your decision' },
+    { label: 'In Coordination', value: String(acceptedDonations.length), note: 'Accepted or in transit' },
+    { label: 'Delivered Units', value: totalDeliveredUnits.toLocaleString(), note: `${completedDonations.length} completed batches` },
   ];
-
-  const handleCreateDonation = (e) => {
-    e.preventDefault();
-    if (!newBatch.title.trim() || !newBatch.quantity) return;
-
-    const created = {
-      id: `don-${Date.now()}`,
-      title: newBatch.title,
-      category: newBatch.category,
-      dietary: newBatch.dietary,
-      quantity: Number(newBatch.quantity),
-      unit: newBatch.unit,
-      hoursRemaining: Number(newBatch.hoursRemaining),
-      expiresAt: `In ${newBatch.hoursRemaining} hours`,
-      pickupAddress: newBatch.pickupAddress,
-      holdingTemp: newBatch.holdingTemp,
-      donorName: donorOrg,
-      status: 'AVAILABLE',
-      distanceKm: 1.5,
-      slaMinutes: 30,
-      packagingInfo: 'Sealed containers',
-      storageRequirements: newBatch.storageRequirements,
-      urgency: Number(newBatch.hoursRemaining) <= 4 ? 'CRITICAL' : 'HIGH',
-    };
-
-    const updated = addStoredDonation(created);
-    setDonations(updated);
-    setShowModal(false);
-    setFeedback(`Batch "${created.title}" successfully published to active surplus network.`);
-    setTimeout(() => setFeedback(''), 4000);
-    setNewBatch({
-      title: '',
-      category: 'Cooked Meals',
-      dietary: 'Pure Veg',
-      quantity: '',
-      unit: 'servings',
-      hoursRemaining: '4',
-      pickupAddress: '42 Residency Road, Central Ward, Bengaluru',
-      holdingTemp: '65°C Hot Holding',
-      storageRequirements: 'Store in insulated containers',
-    });
-  };
-
-  const handleAcceptRequest = (requestId, batchTitle, ngoName) => {
-    const updatedRequests = updateStoredRequest(requestId, 'ACCEPTED');
-    setRequests(updatedRequests);
-
-    const matched = donations.find((d) => d.title.includes(batchTitle) || batchTitle.includes(d.title));
-    if (matched) {
-      const updatedDonations = updateStoredDonationStatus(matched.id, 'ACCEPTED');
-      setDonations(updatedDonations);
-      createDeliveryFromAcceptance(matched, ngoName || 'Asha Kiran Food Relief Hub');
-    }
-
-    setFeedback('Request accepted. Live courier dispatch task created and volunteers notified.');
-    setTimeout(() => setFeedback(''), 4000);
-  };
-
-  const handleDeclineRequest = (requestId) => {
-    const updated = updateStoredRequest(requestId, 'REJECTED');
-    setRequests(updated);
-    setFeedback('Request declined.');
-    setTimeout(() => setFeedback(''), 3000);
-  };
 
   return (
     <DashboardLayout
       roleLabel="Donor"
-      title={donorOrg}
-      subtitle="Manage your active food batches and respond to partner NGO requests."
+      title={user?.organizationName || user?.fullName || 'Donor Dashboard'}
+      subtitle="Publish surplus food batches, review NGO requests, and share single-use pickup QR codes."
       sidebarItems={sidebarItems}
       activeSection={section}
       onSectionChange={setSection}
       metrics={metrics}
-      actions={
-        <Button onClick={() => setShowModal(true)}>
-          + New Food Batch
-        </Button>
-      }
+      actions={<Button onClick={() => setShowModal(true)}>+ Publish Food Batch</Button>}
     >
       {feedback && (
-        <div style={{ backgroundColor: 'var(--color-mint)', border: '1px solid var(--color-mint-border)', padding: '0.75rem 1rem', borderRadius: 'var(--radius-sm)', fontSize: '0.88rem', color: 'var(--color-forest)', fontWeight: 600, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div className="fc-alert fc-alert-success">
           <span>✓ {feedback}</span>
-          <button type="button" onClick={() => setFeedback('')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', fontWeight: 'bold' }}>×</button>
+          <button type="button" onClick={() => setFeedback('')} className="fc-alert-close">×</button>
+        </div>
+      )}
+      {errorMsg && (
+        <div className="fc-alert fc-alert-error">
+          <span>⚠ {errorMsg}</span>
+          <button type="button" onClick={() => setErrorMsg('')} className="fc-alert-close">×</button>
         </div>
       )}
 
-      {section === 'overview' && (
-        <Card
-          title="Active Food Batches"
-          subtitle="Batches available for immediate charity claim or dispatch."
-        >
-          <div className="table-wrap">
-            <table className="editorial-table">
-              <thead>
-                <tr>
-                  <th>Food Batch</th>
-                  <th>Quantity</th>
-                  <th>Temperature</th>
-                  <th>Expires In</th>
-                  <th>Status</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {donations.map((d) => (
-                  <tr key={d.id}>
-                    <td>
-                      <strong>{d.title}</strong>
-                      <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                        {d.category} • {d.dietary}
-                      </div>
-                    </td>
-                    <td>
-                      <strong>{d.quantity} {d.unit}</strong>
-                    </td>
-                    <td style={{ fontSize: '0.84rem' }}>{d.holdingTemp}</td>
-                    <td>
-                      <span style={{ color: d.urgency === 'CRITICAL' ? 'var(--color-saffron)' : 'inherit', fontWeight: 600 }}>
-                        {d.hoursRemaining}h
-                      </span>
-                    </td>
-                    <td>
-                      <Badge
-                        tone={
-                          d.urgency === 'CRITICAL'
-                            ? 'terracotta'
-                            : d.status === 'ACCEPTED'
-                            ? 'forest'
-                            : 'mint'
-                        }
-                      >
-                        {d.status}
-                      </Badge>
-                    </td>
-                    <td>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => onNavigate('details', d.id)}
-                      >
-                        Details →
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-      )}
-
-      {section === 'requests' && (
-        <Card
-          title="Incoming Allocation Requests"
-          subtitle="Verified charities requesting surplus allocations."
-        >
-          {requests.filter((r) => r.status === 'PENDING').length === 0 ? (
-            <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>No pending requests at this time.</p>
+      {loading ? (
+        <Card><p style={{ color: 'var(--text-secondary)' }}>Loading your donor workspace...</p></Card>
+      ) : section === 'overview' ? (
+        <Card title="Active &amp; Recent Food Batches" subtitle="Live listings stored in the database.">
+          {donations.length === 0 ? (
+            <p style={{ fontSize: '0.92rem', color: 'var(--text-secondary)' }}>
+              You haven&apos;t published any surplus food batches yet. Click &ldquo;+ Publish Food Batch&rdquo; to create your first listing.
+            </p>
           ) : (
             <div className="table-wrap">
               <table className="editorial-table">
                 <thead>
                   <tr>
-                    <th>Batch</th>
-                    <th>Requesting Charity</th>
-                    <th>Servings</th>
-                    <th>ETA</th>
-                    <th>Action</th>
+                    <th>Food Batch</th>
+                    <th>Quantity</th>
+                    <th>Expires</th>
+                    <th>Status</th>
+                    <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {requests.filter((r) => r.status === 'PENDING').map((r) => (
-                    <tr key={r.id}>
-                      <td><strong>{r.batch}</strong></td>
-                      <td>{r.ngoName}</td>
-                      <td>{r.servings}</td>
-                      <td>{r.sla}</td>
+                  {donations.map((d) => (
+                    <tr key={d.id}>
                       <td>
-                        <div style={{ display: 'flex', gap: '0.4rem' }}>
-                          <Button size="sm" onClick={() => handleAcceptRequest(r.id, r.batch, r.ngoName)}>
-                            Accept
+                        <strong>{d.title}</strong>
+                        <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                          {d.foodCategory} • {d.packagingInfo}
+                        </div>
+                      </td>
+                      <td><strong>{d.quantity} {d.unit}</strong></td>
+                      <td style={{ fontSize: '0.84rem' }}>{new Date(d.expiresAt).toLocaleString()}</td>
+                      <td><Badge tone={d.status === 'DELIVERED' ? 'forest' : 'mint'}>{d.status}</Badge></td>
+                      <td>
+                        <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                          <Button variant="secondary" size="sm" onClick={() => onNavigate('details', d.id)}>
+                            Details
                           </Button>
-                          <Button variant="ghost" size="sm" onClick={() => handleDeclineRequest(r.id)}>
-                            Decline
-                          </Button>
+                          {['AVAILABLE', 'REQUESTED'].includes(d.status) && (
+                            <>
+                              <Button variant="ghost" size="sm" onClick={() => handleOpenRecommendations(d)}>
+                                Matches
+                              </Button>
+                              <Button variant="ghost" size="sm" onClick={() => handleCancelDonation(d.id)}>
+                                Cancel
+                              </Button>
+                            </>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -252,111 +299,295 @@ export function DonorDashboardPage({ onNavigate }) {
             </div>
           )}
         </Card>
-      )}
-
-      {section === 'history' && (
-        <Card title="Completed Deliveries" badge={<Badge tone="forest">14 Completed</Badge>}>
-          <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
-            14 surplus food batches successfully delivered and confirmed.
-          </p>
+      ) : section === 'requests' ? (
+        <Card title="Incoming NGO Requests" subtitle="Accepting one request atomically rejects competing requests for the same batch.">
+          {incomingRequests.length === 0 ? (
+            <p style={{ fontSize: '0.92rem', color: 'var(--text-secondary)' }}>No NGO allocation requests received yet.</p>
+          ) : (
+            <div className="table-wrap">
+              <table className="editorial-table">
+                <thead>
+                  <tr>
+                    <th>Batch</th>
+                    <th>NGO</th>
+                    <th>Requested</th>
+                    <th>Status</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {incomingRequests.map((req) => (
+                    <tr key={req.id}>
+                      <td><strong>{req.donation.title}</strong></td>
+                      <td>
+                        <strong>{req.ngo?.organizationName || 'Partner NGO'}</strong>
+                        <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                          {req.ngo?.serviceArea || ''} {req.ngo?.isVerified ? '• Verified' : '• Unverified'}
+                        </div>
+                      </td>
+                      <td>{req.requestedQuantity ?? req.donation.quantity} {req.donation.unit}</td>
+                      <td><Badge tone={req.status === 'APPROVED' ? 'forest' : req.status === 'PENDING' ? 'terracotta' : 'neutral'}>{req.status}</Badge></td>
+                      <td>
+                        {req.status === 'PENDING' ? (
+                          <div style={{ display: 'flex', gap: '0.4rem' }}>
+                            <Button size="sm" onClick={() => handleRespond(req.id, 'ACCEPT')}>Accept</Button>
+                            <Button variant="secondary" size="sm" onClick={() => handleRespond(req.id, 'REJECT')}>Reject</Button>
+                          </div>
+                        ) : (
+                          <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Processed</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      ) : section === 'deliveries' ? (
+        <div style={{ display: 'grid', gap: '1rem' }}>
+          {deliveries.length === 0 ? (
+            <Card title="No Active Handovers">
+              <p style={{ color: 'var(--text-secondary)' }}>
+                Once an accepted NGO requests a volunteer, your single-use pickup QR code will appear here.
+              </p>
+            </Card>
+          ) : (
+            deliveries.map((del) => (
+              <Card
+                key={del.id}
+                title={del.donation?.title || 'Scheduled Delivery'}
+                subtitle={`Pickup: ${del.pickupAddress}`}
+                badge={<Badge tone={del.status === 'DELIVERY_CONFIRMED' ? 'forest' : 'mint'}>{del.status}</Badge>}
+              >
+                <div className="grid-2" style={{ alignItems: 'center' }}>
+                  <div style={{ display: 'grid', gap: '0.4rem', fontSize: '0.88rem' }}>
+                    <div>Destination: <strong>{del.deliveryAddress}</strong></div>
+                    {del.volunteer?.user?.fullName && (
+                      <div>Volunteer: <strong>{del.volunteer.user.fullName}</strong> ({del.volunteer.user.phone || 'No phone'})</div>
+                    )}
+                    {del.estimatedArrivalMinutes && (
+                      <div>Estimated route time: <strong>~{del.estimatedArrivalMinutes} min</strong></div>
+                    )}
+                    <div>Live location sharing: <strong>{del.isLocationSharing ? 'Active' : 'Off'}</strong></div>
+                  </div>
+                  {del.pickupQrToken ? (
+                    <QrCodeDisplay
+                      token={del.pickupQrToken}
+                      label="Single-Use Pickup QR"
+                      caption="Show this only to the assigned volunteer during physical pickup."
+                    />
+                  ) : (
+                    <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                      {del.pickupQrUsedAt
+                        ? `Pickup verified on ${new Date(del.pickupQrUsedAt).toLocaleString()}.`
+                        : 'Pickup QR token is no longer active.'}
+                    </div>
+                  )}
+                </div>
+              </Card>
+            ))
+          )}
+        </div>
+      ) : (
+        <Card title="Completed Deliveries">
+          {completedDonations.length === 0 ? (
+            <p style={{ color: 'var(--text-secondary)' }}>No completed deliveries recorded yet.</p>
+          ) : (
+            <div className="table-wrap">
+              <table className="editorial-table">
+                <thead>
+                  <tr>
+                    <th>Batch</th>
+                    <th>Category</th>
+                    <th>Quantity</th>
+                    <th>Updated</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {completedDonations.map((d) => (
+                    <tr key={d.id}>
+                      <td><strong>{d.title}</strong></td>
+                      <td>{d.foodCategory}</td>
+                      <td>{d.quantity} {d.unit}</td>
+                      <td>{new Date(d.updatedAt).toLocaleString()}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </Card>
       )}
 
-      {/* Modal to Post New Surplus Batch */}
+      {/* Publish Donation Modal */}
       <Modal
         isOpen={showModal}
         onClose={() => setShowModal(false)}
-        title="Post New Surplus Batch"
+        title="Publish Surplus Food Batch"
         footer={
-          <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end', width: '100%' }}>
-            <Button variant="ghost" onClick={() => setShowModal(false)}>Cancel</Button>
-            <Button onClick={handleCreateDonation}>Publish Batch</Button>
+          <div style={{ display: 'flex', gap: '0.5rem' }}>
+            <Button variant="secondary" onClick={() => setShowModal(false)}>Cancel</Button>
+            <Button disabled={submitting} onClick={handleCreateDonation}>
+              {submitting ? 'Publishing...' : 'Publish Batch'}
+            </Button>
           </div>
         }
       >
         <form onSubmit={handleCreateDonation} className="form-stack">
           <Input
-            id="batch-title"
-            label="Food Title / Description"
+            id="don-title"
+            label="Food Batch Title"
             value={newBatch.title}
             onChange={(e) => setNewBatch({ ...newBatch, title: e.target.value })}
-            placeholder="e.g. Fresh Steamed Rice & Dal Trays"
+            placeholder="e.g. Fresh Vegetable Pulao & Dal Trays"
             required
           />
-
           <div className="form-grid-2">
             <Select
-              id="batch-cat"
+              id="don-cat"
               label="Category"
-              value={newBatch.category}
-              onChange={(e) => setNewBatch({ ...newBatch, category: e.target.value })}
-            >
-              <option value="Cooked Meals">Cooked Meals</option>
-              <option value="Bakery & Bread">Bakery &amp; Bread</option>
-              <option value="Fresh Produce">Fresh Produce</option>
-              <option value="Dairy & Beverages">Dairy &amp; Beverages</option>
-            </Select>
-
-            <Select
-              id="batch-dietary"
-              label="Dietary"
-              value={newBatch.dietary}
-              onChange={(e) => setNewBatch({ ...newBatch, dietary: e.target.value })}
-            >
-              <option value="Pure Veg">Pure Veg</option>
-              <option value="Vegetarian">Vegetarian</option>
-            </Select>
-          </div>
-
-          <div className="form-grid-2">
-            <Input
-              id="batch-qty"
-              label="Quantity"
-              type="number"
-              min="1"
-              value={newBatch.quantity}
-              onChange={(e) => setNewBatch({ ...newBatch, quantity: e.target.value })}
-              placeholder="e.g. 50"
-              required
+              value={newBatch.foodCategory}
+              onChange={(e) => setNewBatch({ ...newBatch, foodCategory: e.target.value })}
+              options={[
+                { value: 'Cooked Meals', label: 'Cooked Meals' },
+                { value: 'Bakery & Bread', label: 'Bakery & Bread' },
+                { value: 'Fresh Produce', label: 'Fresh Produce' },
+                { value: 'Dairy & Beverages', label: 'Dairy & Beverages' },
+                { value: 'Packaged Dry Goods', label: 'Packaged Dry Goods' },
+              ]}
             />
             <Input
-              id="batch-unit"
+              id="don-exp"
+              type="datetime-local"
+              label="Safe-Consumption Deadline"
+              value={newBatch.expiresAt}
+              onChange={(e) => setNewBatch({ ...newBatch, expiresAt: e.target.value })}
+              required
+            />
+          </div>
+          <div className="form-grid-2">
+            <Input
+              id="don-qty"
+              type="number"
+              min={1}
+              label="Quantity"
+              value={newBatch.quantity}
+              onChange={(e) => setNewBatch({ ...newBatch, quantity: e.target.value })}
+              required
+            />
+            <Select
+              id="don-unit"
               label="Unit"
               value={newBatch.unit}
               onChange={(e) => setNewBatch({ ...newBatch, unit: e.target.value })}
-              placeholder="servings, kg, loaves"
-              required
+              options={[
+                { value: 'servings', label: 'servings' },
+                { value: 'kg', label: 'kg' },
+                { value: 'loaves', label: 'loaves' },
+                { value: 'boxes', label: 'boxes' },
+                { value: 'liters', label: 'liters' },
+              ]}
             />
           </div>
-
-          <div className="form-grid-2">
-            <Input
-              id="batch-hours"
-              label="Expiry In (Hours)"
-              type="number"
-              min="1"
-              max="72"
-              value={newBatch.hoursRemaining}
-              onChange={(e) => setNewBatch({ ...newBatch, hoursRemaining: e.target.value })}
-              required
-            />
-            <Input
-              id="batch-temp"
-              label="Holding Temperature"
-              value={newBatch.holdingTemp}
-              onChange={(e) => setNewBatch({ ...newBatch, holdingTemp: e.target.value })}
-              placeholder="e.g. >60°C Hot Holding or <5°C Chilled"
-            />
-          </div>
-
           <Input
-            id="batch-address"
+            id="don-addr"
             label="Pickup Address"
             value={newBatch.pickupAddress}
             onChange={(e) => setNewBatch({ ...newBatch, pickupAddress: e.target.value })}
             required
           />
+          <Input
+            id="don-pack"
+            label="Packaging Information"
+            value={newBatch.packagingInfo}
+            onChange={(e) => setNewBatch({ ...newBatch, packagingInfo: e.target.value })}
+            placeholder="e.g. Sealed food-grade aluminum trays"
+            required
+          />
+          <Input
+            id="don-storage"
+            label="Storage Requirements"
+            value={newBatch.storageRequirements}
+            onChange={(e) => setNewBatch({ ...newBatch, storageRequirements: e.target.value })}
+            placeholder="e.g. Keep above 60°C or refrigerated below 5°C"
+            required
+          />
+          <Input
+            id="don-allergens"
+            label="Allergen Notice (optional)"
+            value={newBatch.allergenInfo}
+            onChange={(e) => setNewBatch({ ...newBatch, allergenInfo: e.target.value })}
+            placeholder="e.g. Contains dairy, gluten, or nuts"
+          />
+          <Input
+            id="don-desc"
+            label="Description / Dietary Info (optional)"
+            value={newBatch.description}
+            onChange={(e) => setNewBatch({ ...newBatch, description: e.target.value })}
+            placeholder="e.g. Pure Veg, freshly prepared for lunch service"
+          />
+          <div>
+            <label htmlFor="don-image" style={{ display: 'block', fontSize: '0.84rem', fontWeight: 600, marginBottom: '0.35rem' }}>
+              Reference Photo (optional — JPEG/PNG/WebP, max 5 MB)
+            </label>
+            <input
+              id="don-image"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={(e) => setImageFile(e.target.files?.[0] || null)}
+            />
+          </div>
+
+          <div className="info-strip" style={{ display: 'grid', gap: '0.45rem', fontSize: '0.85rem' }}>
+            <strong>Mandatory Food Safety Checklist</strong>
+            {[
+              ['properlyPackaged', 'Food is properly sealed and packaged for transport'],
+              ['storedAtSafeTemp', 'Food has been stored at a safe temperature'],
+              ['withinSafeConsumptionWindow', 'Food is within its safe-consumption deadline'],
+              ['noSpoilageSigns', 'No signs of spoilage, odour, or contamination'],
+            ].map(([key, label]) => (
+              <label key={key} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={checklist[key]}
+                  onChange={(e) => setChecklist((prev) => ({ ...prev, [key]: e.target.checked }))}
+                />
+                <span>{label}</span>
+              </label>
+            ))}
+          </div>
         </form>
+      </Modal>
+
+      {/* Recommended NGOs Modal */}
+      <Modal
+        isOpen={Boolean(recModal)}
+        onClose={() => setRecModal(null)}
+        title={`Matched NGOs — ${recModal?.donation?.title || ''}`}
+        footer={<Button onClick={() => setRecModal(null)}>Close</Button>}
+      >
+        {recModal?.loading ? (
+          <p style={{ color: 'var(--text-secondary)' }}>Calculating explainable match scores...</p>
+        ) : !recModal?.items?.length ? (
+          <p style={{ color: 'var(--text-secondary)' }}>No verified NGOs available to match yet.</p>
+        ) : (
+          <div style={{ display: 'grid', gap: '0.85rem' }}>
+            {recModal.items.map((item) => (
+              <div key={item.ngo?.id || item.ngoId} className="info-strip">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <strong>{item.ngo?.organizationName || 'Partner NGO'}</strong>
+                  <Badge tone="forest">{item.totalScore} / 100</Badge>
+                </div>
+                <ul style={{ marginTop: '0.45rem', paddingLeft: '1.1rem', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                  {(item.reasons || []).map((r, i) => (
+                    <li key={i}>{r}</li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        )}
       </Modal>
     </DashboardLayout>
   );

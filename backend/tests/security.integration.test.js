@@ -87,6 +87,9 @@ test('Security & Boundary Enforcement Suite', async (t) => {
     assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(res.headers.get('x-frame-options'), 'DENY');
     assert.equal(res.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+    assert.equal(res.headers.get('x-permitted-cross-domain-policies'), 'none');
+    assert.ok(res.headers.get('content-security-policy'));
+    assert.ok(res.headers.get('permissions-policy'));
 
     // Verify x-powered-by header is hidden
     assert.equal(res.headers.get('x-powered-by'), null);
@@ -220,5 +223,35 @@ test('Security & Boundary Enforcement Suite', async (t) => {
       }),
     });
     assert.equal(resPastExpiry.status, 400);
+  });
+
+  await t.test('5. Protects private catalog endpoints and validates admin UUID params', async () => {
+    const delRes = await fetch(`${baseUrl}/api/v1/catalog/deliveries`);
+    assert.equal(delRes.status, 401);
+
+    const reqRes = await fetch(`${baseUrl}/api/v1/catalog/requests`);
+    assert.equal(reqRes.status, 401);
+
+    const adminToken = jwt.sign(
+      { userId: 'admin-user-1', role: 'ADMIN' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+
+    const badBlock = await fetch(`${baseUrl}/api/v1/admin/users/not-a-uuid/block`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ reason: 'test' }),
+    });
+    assert.equal(badBlock.status, 400);
+
+    const badDelete = await fetch(`${baseUrl}/api/v1/admin/users/not-a-uuid`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(badDelete.status, 400);
   });
 });

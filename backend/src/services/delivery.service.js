@@ -519,8 +519,14 @@ async function confirmPickupByQr(userId, deliveryId, providedToken) {
 
   const now = new Date();
   const updated = await prisma.$transaction(async (tx) => {
-    const updatedDelivery = await tx.delivery.update({
-      where: { id: deliveryId },
+    // Atomic single-use guard prevents concurrent QR replay
+    const claimed = await tx.delivery.updateMany({
+      where: {
+        id: deliveryId,
+        volunteerId: volunteerProfile.id,
+        status: 'VOLUNTEER_ASSIGNED',
+        pickupQrUsedAt: null,
+      },
       data: {
         status: 'PICKUP_CONFIRMED',
         pickupQrUsedAt: now,
@@ -528,12 +534,19 @@ async function confirmPickupByQr(userId, deliveryId, providedToken) {
       },
     });
 
+    if (claimed.count === 0) {
+      throw new AppError(
+        'Pickup QR token has already been used or delivery status has changed.',
+        409
+      );
+    }
+
     await tx.donation.update({
       where: { id: delivery.donationId },
       data: { status: 'PICKED_UP' },
     });
 
-    return updatedDelivery;
+    return tx.delivery.findUnique({ where: { id: deliveryId } });
   });
 
   deliverySocket.emitDeliveryStatus(deliveryId, {
@@ -647,8 +660,14 @@ async function confirmDeliveryByQr(userId, deliveryId, providedToken) {
 
   const now = new Date();
   const updated = await prisma.$transaction(async (tx) => {
-    const updatedDelivery = await tx.delivery.update({
-      where: { id: deliveryId },
+    // Atomic single-use guard prevents concurrent QR replay
+    const claimed = await tx.delivery.updateMany({
+      where: {
+        id: deliveryId,
+        volunteerId: volunteerProfile.id,
+        status: { in: ['PICKUP_CONFIRMED', 'IN_TRANSIT'] },
+        deliveryQrUsedAt: null,
+      },
       data: {
         status: 'DELIVERY_CONFIRMED',
         deliveryQrUsedAt: now,
@@ -657,12 +676,19 @@ async function confirmDeliveryByQr(userId, deliveryId, providedToken) {
       },
     });
 
+    if (claimed.count === 0) {
+      throw new AppError(
+        'Delivery QR token has already been used or delivery status has changed.',
+        409
+      );
+    }
+
     await tx.donation.update({
       where: { id: delivery.donationId },
       data: { status: 'DELIVERED' },
     });
 
-    return updatedDelivery;
+    return tx.delivery.findUnique({ where: { id: deliveryId } });
   });
 
   deliverySocket.emitLocationStopped(deliveryId);

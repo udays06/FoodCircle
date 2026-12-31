@@ -1,6 +1,7 @@
 const { prisma } = require('../config/database');
 const notificationService = require('./notification.service');
 const { calculateDistanceKm } = require('../utils/geo');
+const { getDonationImageUrl, deleteStoredImage } = require('../utils/storage');
 const AppError = require('../utils/AppError');
 
 const EDITABLE_STATUSES = ['AVAILABLE', 'REQUESTED'];
@@ -56,7 +57,7 @@ async function getNgoProfileByUserId(userId) {
  */
 async function createDonation(userId, data, imageFile = null) {
   const donorProfile = await getDonorProfileByUserId(userId);
-  const imageUrl = imageFile ? `/uploads/donations/${imageFile.filename}` : null;
+  const imageUrl = imageFile ? getDonationImageUrl(imageFile.filename) : null;
   const safetyWarnings = buildSafetyWarnings(data);
 
   return prisma.donation.create({
@@ -143,7 +144,10 @@ async function updateDonation(userId, donationId, data, imageFile = null) {
   }
 
   if (imageFile) {
-    updateData.imageUrl = `/uploads/donations/${imageFile.filename}`;
+    updateData.imageUrl = getDonationImageUrl(imageFile.filename);
+    if (donation.imageUrl) {
+      await deleteStoredImage(donation.imageUrl);
+    }
   }
 
   const effectivePreparedAt = updateData.preparedAt || donation.preparedAt;

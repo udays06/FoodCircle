@@ -3,6 +3,7 @@ import { io } from 'socket.io-client';
 import DashboardLayout from '../layouts/DashboardLayout';
 import { Card, Badge, Button, Input } from '../components/ui';
 import DeliveryMap from '../components/DeliveryMap';
+import QrScanner from '../components/QrScanner';
 import { useAuth } from '../context/AuthContext';
 import * as deliveryService from '../services/deliveryService';
 
@@ -402,12 +403,16 @@ export function VolunteerDashboardPage({ onNavigate }) {
               <div className="form-stack">
                 {selectedDelivery.status === 'VOLUNTEER_ASSIGNED' && (
                   <>
+                    <QrScanner
+                      buttonLabel="Scan Pickup QR with Camera"
+                      onScan={(token) => setQrInput(token)}
+                    />
                     <Input
                       id="pickup-qr"
                       label="Donor Pickup QR Token"
                       value={qrInput}
                       onChange={(e) => setQrInput(e.target.value)}
-                      placeholder="Paste or scan donor's 64-char pickup token"
+                      placeholder="Scan or paste donor's 64-char pickup token"
                     />
                     <Button disabled={!qrInput.trim()} onClick={handleConfirmPickup}>
                       Confirm Pickup
@@ -421,12 +426,16 @@ export function VolunteerDashboardPage({ onNavigate }) {
                 )}
                 {['PICKUP_CONFIRMED', 'IN_TRANSIT'].includes(selectedDelivery.status) && (
                   <>
+                    <QrScanner
+                      buttonLabel="Scan Delivery QR with Camera"
+                      onScan={(token) => setQrInput(token)}
+                    />
                     <Input
                       id="delivery-qr"
                       label="NGO Delivery QR Token"
                       value={qrInput}
                       onChange={(e) => setQrInput(e.target.value)}
-                      placeholder="Paste or scan NGO's 64-char delivery token"
+                      placeholder="Scan or paste NGO's 64-char delivery token"
                     />
                     <Button disabled={!qrInput.trim()} onClick={handleConfirmDelivery}>
                       Confirm Final Delivery

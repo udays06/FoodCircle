@@ -1,4 +1,7 @@
+const crypto = require('crypto');
 const { prisma } = require('../config/database');
+const environment = require('../config/environment');
+const logger = require('../utils/logger');
 const { hashPassword, comparePassword } = require('../utils/password');
 const { signToken } = require('../utils/jwt');
 const { sanitizeUser } = require('../utils/userSerializer');
@@ -257,9 +260,118 @@ async function updateProfile(userId, role, updates) {
   return sanitizeUser(updatedUser);
 }
 
+function hashResetToken(token) {
+  return crypto.createHash('sha256').update(String(token)).digest('hex');
+}
+
+/**
+ * Generate a single-use 256-bit password reset token (30-minute expiry).
+ * Stores only the SHA-256 hash and always returns a generic response to avoid email enumeration.
+ */
+async function requestPasswordReset(email) {
+  const genericMessage =
+    'If an account exists with that email address, password reset instructions have been issued.';
+
+  const user = await prisma.user.findUnique({ where: { email } });
+  if (!user || user.isBlockedForever) {
+    return { message: genericMessage };
+  }
+
+  const rawToken = crypto.randomBytes(32).toString('hex');
+  const tokenHash = hashResetToken(rawToken);
+  const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
+
+  await prisma.user.update({
+    where: { id: user.id },
+    data: {
+      passwordResetTokenHash: tokenHash,
+      passwordResetExpiresAt: expiresAt,
+    },
+  });
+
+  // Optional webhook integration for transactional email providers (SendGrid/Resend/SES/etc.)
+  if (process.env.EMAIL_WEBHOOK_URL) {
+    try {
+      const clientOrigin = Array.isArray(environment.allowedOrigins)
+        ? environment.allowedOrigins[0]
+        : environment.clientUrl;
+      await fetch(process.env.EMAIL_WEBHOOK_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(5000),
+        body: JSON.stringify({
+          to: user.email,
+          subject: 'FoodCircle Password Reset',
+          resetUrl: `${clientOrigin}/login?resetToken=${rawToken}`,
+          expiresAt: expiresAt.toISOString(),
+        }),
+      });
+    } catch (err) {
+      logger.warn(`Password reset webhook failed: ${err.message}`);
+    }
+  } else if (environment.nodeEnv !== 'production') {
+    logger.info(`[DEV] Password reset token generated for ${user.email} (expires ${expiresAt.toISOString()})`);
+  }
+
+  return {
+    message: genericMessage,
+    ...(environment.nodeEnv !== 'production' ? { devResetToken: rawToken } : {}),
+  };
+}
+
+/**
+ * Verify single-use SHA-256-hashed reset token and update password atomically.
+ */
+async function resetPassword({ token, newPassword }) {
+  const tokenHash = hashResetToken(token);
+  const now = new Date();
+
+  const user = await prisma.user.findFirst({
+    where: {
+      passwordResetTokenHash: tokenHash,
+      passwordResetExpiresAt: { gt: now },
+    },
+  });
+
+  if (!user) {
+    throw new AppError('Password reset token is invalid or has expired.', 400);
+  }
+
+  if (user.isBlockedForever) {
+    throw new AppError(
+      'This account has been permanently blocked by an administrator.',
+      403
+    );
+  }
+
+  const storedHashBuf = Buffer.from(user.passwordResetTokenHash || '', 'utf8');
+  const providedHashBuf = Buffer.from(tokenHash, 'utf8');
+  if (
+    storedHashBuf.length !== providedHashBuf.length ||
+    !crypto.timingSafeEqual(storedHashBuf, providedHashBuf)
+  ) {
+    throw new AppError('Password reset token is invalid or has expired.', 400);
+  }
+
+  const newPasswordHash = await hashPassword(newPassword);
+
+  await prisma.user.update({
+    where: { id: user.id },
+    data: {
+      passwordHash: newPasswordHash,
+      passwordResetTokenHash: null,
+      passwordResetExpiresAt: null,
+    },
+  });
+
+  return { message: 'Your password has been reset successfully. You can now sign in.' };
+}
+
 module.exports = {
   registerUser,
   loginUser,
   getProfile,
   updateProfile,
+  requestPasswordReset,
+  resetPassword,
 };

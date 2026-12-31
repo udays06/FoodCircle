@@ -126,10 +126,24 @@ const verifyNgoSchema = z.object({
   isVerified: z.boolean({ required_error: 'isVerified boolean is required' }),
 });
 
+const forgotPasswordSchema = z.object({
+  email: emailSchema,
+});
+
+const resetPasswordSchema = z.object({
+  token: z
+    .string({ required_error: 'Reset token is required' })
+    .trim()
+    .min(32, 'Invalid reset token'),
+  newPassword: passwordSchema,
+});
+
 module.exports = {
   registerSchema,
   loginSchema,
   updateProfileSchema,
   updateAccountStatusSchema,
   verifyNgoSchema,
+  forgotPasswordSchema,
+  resetPasswordSchema,
 };

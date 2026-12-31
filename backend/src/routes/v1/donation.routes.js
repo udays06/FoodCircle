@@ -2,7 +2,10 @@ const express = require('express');
 const donationController = require('../../controllers/donation.controller');
 const validate = require('../../middleware/validate');
 const { authenticate, authorize } = require('../../middleware/auth.middleware');
-const { uploadDonationImage } = require('../../middleware/upload.middleware');
+const {
+  uploadDonationImage,
+  verifyUploadedImageMagicBytes,
+} = require('../../middleware/upload.middleware');
 const {
   createDonationSchema,
   updateDonationSchema,
@@ -22,6 +25,7 @@ router.post(
   '/',
   authorize('DONOR'),
   uploadDonationImage.single('image'),
+  verifyUploadedImageMagicBytes,
   validate({ body: createDonationSchema }),
   donationController.create
 );
@@ -32,6 +36,7 @@ router.patch(
   '/:id',
   authorize('DONOR'),
   uploadDonationImage.single('image'),
+  verifyUploadedImageMagicBytes,
   validate({ body: updateDonationSchema }),
   donationController.update
 );

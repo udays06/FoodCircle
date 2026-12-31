@@ -95,6 +95,8 @@ model User {
   isBlockedForever        Boolean   @default(false)
   blockedAt               DateTime?
   blockedReason           String?
+  passwordResetTokenHash  String?
+  passwordResetExpiresAt  DateTime?
   notificationPreferences Json?
   createdAt               DateTime @default(now())
   updatedAt               DateTime @updatedAt

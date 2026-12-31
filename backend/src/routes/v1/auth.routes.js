@@ -8,6 +8,8 @@ const {
   registerSchema,
   loginSchema,
   updateProfileSchema,
+  forgotPasswordSchema,
+  resetPasswordSchema,
 } = require('../../validators/auth.validator');
 
 const router = express.Router();
@@ -22,6 +24,18 @@ const authRateLimiter = createRateLimiter({
 router.post('/register', authRateLimiter, validate({ body: registerSchema }), authController.register);
 router.post('/login', authRateLimiter, validate({ body: loginSchema }), authController.login);
 router.post('/logout', authController.logout);
+router.post(
+  '/forgot-password',
+  authRateLimiter,
+  validate({ body: forgotPasswordSchema }),
+  authController.forgotPassword
+);
+router.post(
+  '/reset-password',
+  authRateLimiter,
+  validate({ body: resetPasswordSchema }),
+  authController.resetPassword
+);
 
 // Protected profile endpoints
 router.get('/me', authenticate, authController.getMe);

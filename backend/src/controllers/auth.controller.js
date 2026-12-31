@@ -57,10 +57,30 @@ async function updateMe(req, res, next) {
   }
 }
 
+async function forgotPassword(req, res, next) {
+  try {
+    const result = await authService.requestPasswordReset(req.body.email);
+    return sendSuccess(res, 200, result.message, result);
+  } catch (error) {
+    return next(error);
+  }
+}
+
+async function resetPassword(req, res, next) {
+  try {
+    const result = await authService.resetPassword(req.body);
+    return sendSuccess(res, 200, result.message, null);
+  } catch (error) {
+    return next(error);
+  }
+}
+
 module.exports = {
   register,
   login,
   logout,
   getMe,
   updateMe,
+  forgotPassword,
+  resetPassword,
 };

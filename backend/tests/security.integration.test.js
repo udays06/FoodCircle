@@ -254,4 +254,35 @@ test('Security & Boundary Enforcement Suite', async (t) => {
     });
     assert.equal(badDelete.status, 400);
   });
+
+  await t.test('6. Detects true image magic bytes and rejects spoofed payloads', () => {
+    const { detectImageFormatFromBuffer } = require('../src/utils/imageValidator');
+
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    const webp = Buffer.from('RIFF\x24\x00\x00\x00WEBP', 'binary');
+    const spoofed = Buffer.from('<html><script>alert(1)</script></html>', 'utf8');
+
+    assert.equal(detectImageFormatFromBuffer(jpeg), 'jpeg');
+    assert.equal(detectImageFormatFromBuffer(png), 'png');
+    assert.equal(detectImageFormatFromBuffer(webp), 'webp');
+    assert.equal(detectImageFormatFromBuffer(spoofed), null);
+  });
+
+  await t.test('7. Rejects cross-origin cookie-authenticated mutations (CSRF guard)', async () => {
+    const donorToken = jwt.sign(
+      { userId: 'donor-user-1', role: 'DONOR' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+
+    const res = await fetch(`${baseUrl}/api/v1/auth/logout`, {
+      method: 'POST',
+      headers: {
+        Origin: 'https://evil.example.com',
+        Cookie: `auth_token=${donorToken}`,
+      },
+    });
+    assert.equal(res.status, 403);
+  });
 });

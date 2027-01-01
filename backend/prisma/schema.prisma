@@ -95,10 +95,6 @@ model User {
   isBlockedForever        Boolean   @default(false)
   blockedAt               DateTime?
   blockedReason           String?
-  passwordResetTokenHash  String?
-  passwordResetExpiresAt  DateTime?
-  refreshTokenHash        String?
-  refreshTokenExpiresAt   DateTime?
   notificationPreferences Json?
   createdAt               DateTime @default(now())
   updatedAt               DateTime @updatedAt
@@ -172,9 +168,8 @@ model VolunteerProfile {
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
 
-  user       User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   deliveries Delivery[]
-  ratings    DeliveryRating[]
 }
 
 model Donation {
@@ -208,9 +203,6 @@ model Donation {
 
   @@index([status])
   @@index([expiresAt])
-  @@index([status, expiresAt])
-  @@index([donorId])
-  @@index([createdAt])
 }
 
 model DonationRequest {
@@ -229,7 +221,6 @@ model DonationRequest {
   // Ensure an NGO cannot submit duplicate requests for the same donation
   @@unique([donationId, ngoId])
   @@index([status])
-  @@index([createdAt])
 }
 
 model Delivery {
@@ -261,29 +252,9 @@ model Delivery {
 
   donation  Donation          @relation(fields: [donationId], references: [id], onDelete: Cascade)
   volunteer VolunteerProfile? @relation(fields: [volunteerId], references: [id], onDelete: SetNull)
-  ratings   DeliveryRating[]
 
   @@index([status])
   @@index([ngoId])
-  @@index([volunteerId])
-  @@index([createdAt])
-}
-
-model DeliveryRating {
-  id          String   @id @default(uuid())
-  deliveryId  String
-  volunteerId String
-  raterUserId String
-  rating      Int      // 1 to 5
-  comment     String?
-  createdAt   DateTime @default(now())
-
-  delivery  Delivery         @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
-  volunteer VolunteerProfile @relation(fields: [volunteerId], references: [id], onDelete: Cascade)
-
-  @@unique([deliveryId, raterUserId])
-  @@index([volunteerId])
-  @@index([createdAt])
 }
 
 model Notification {

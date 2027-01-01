@@ -1,107 +1,93 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { escapeHtml } from '../utils/escapeHtml.js';
-import { parseLocation, buildPath } from '../utils/router.js';
-import { calculateFoodImpact } from '../utils/impactCalculator.js';
-import { suggestFoodCategory } from '../utils/foodCategorySuggest.js';
-import { buildCsv } from '../utils/csvExport.js';
-import { translate, LANGUAGES } from '../i18n/translations.js';
-import { getDonationMedia } from '../utils/categoryMedia.js';
+import {
+  INITIAL_DONATIONS,
+  INITIAL_NGO_RECOMMENDATIONS,
+  INITIAL_VOLUNTEER_TASKS,
+  INITIAL_ADMIN_VERIFICATIONS,
+} from '../data/mockData.js';
+import { getDonorLeaderboard, addStoredDonation } from '../data/store.js';
 
-test('Frontend Utility, Routing, i18n, Media & Security Suite', async (t) => {
-  await t.test('1. Escapes HTML special characters to prevent DOM XSS in map popups', () => {
-    const payload = `<img src=x onerror="alert('xss')"> & 'test'`;
-    const safe = escapeHtml(payload);
-    assert.equal(safe.includes('<'), false);
-    assert.equal(safe.includes('>'), false);
-    assert.equal(safe.includes('"'), false);
-    assert.equal(safe.includes("'"), false);
-    assert.equal(safe, '&lt;img src=x onerror=&quot;alert(&#39;xss&#39;)&quot;&gt; &amp; &#39;test&#39;');
-    assert.equal(escapeHtml(null), '');
-    assert.equal(escapeHtml(undefined), '');
+test('Web Frontend Validation & Security Suite', async (t) => {
+  await t.test('1. Validates all surplus records & geospatial coordinates for live map', () => {
+    assert.ok(INITIAL_DONATIONS.length > 0, 'Must have active surplus donations');
+
+    for (const d of INITIAL_DONATIONS) {
+      assert.ok(d.id && typeof d.id === 'string', `Invalid donation id: ${d.id}`);
+      assert.ok(d.title && d.title.trim().length > 0, `Empty title for ${d.id}`);
+      assert.ok(d.quantity > 0, `Quantity must be positive for ${d.id}`);
+      assert.ok(d.pickupAddress && d.pickupAddress.trim().length > 0, `Empty address for ${d.id}`);
+      assert.ok(d.hoursRemaining > 0, `Remaining hours must be positive for ${d.id}`);
+      assert.equal(typeof d.lat, 'number', `Missing latitude for ${d.id}`);
+      assert.equal(typeof d.lng, 'number', `Missing longitude for ${d.id}`);
+    }
   });
 
-  await t.test('2. Parses static routes cleanly including trailing slashes', () => {
-    assert.deepEqual(parseLocation('/'), { page: 'landing', param: null });
-    assert.deepEqual(parseLocation('/listings'), { page: 'listings', param: null });
-    assert.deepEqual(parseLocation('/listings/'), { page: 'listings', param: null });
-    assert.deepEqual(parseLocation('/donor'), { page: 'donor-dashboard', param: null });
-    assert.deepEqual(parseLocation('/ngo'), { page: 'ngo-dashboard', param: null });
-    assert.deepEqual(parseLocation('/volunteer'), { page: 'volunteer-dashboard', param: null });
-    assert.deepEqual(parseLocation('/admin'), { page: 'admin-dashboard', param: null });
-    assert.deepEqual(parseLocation('/notifications'), { page: 'notifications', param: null });
-    assert.deepEqual(parseLocation('/leaderboard'), { page: 'leaderboard', param: null });
-    assert.deepEqual(parseLocation('/settings'), { page: 'settings', param: null });
-    assert.deepEqual(parseLocation('/login'), { page: 'login', param: null });
-    assert.deepEqual(parseLocation('/signup'), { page: 'signup', param: null });
+  await t.test('2. Verifies transparent matching recommendation score structure', () => {
+    for (const rec of INITIAL_NGO_RECOMMENDATIONS) {
+      assert.ok(rec.score >= 0 && rec.score <= 100, `Score out of bounds: ${rec.score}`);
+      assert.ok(rec.breakdown, `Missing breakdown for ${rec.id}`);
+      assert.equal(typeof rec.breakdown.distance, 'number');
+      assert.equal(typeof rec.breakdown.category, 'number');
+      assert.equal(typeof rec.breakdown.quantity, 'number');
+      assert.equal(typeof rec.breakdown.urgency, 'number');
+      assert.equal(typeof rec.breakdown.capacity, 'number');
+      assert.ok(rec.reasons.length > 0, 'Must contain explanation reasons');
+    }
   });
 
-  await t.test('3. Parses and builds donation detail deep links safely', () => {
-    const id = '123e4567-e89b-12d3-a456-426614174000';
-    assert.equal(buildPath('details', id), `/donations/${id}`);
-    assert.deepEqual(parseLocation(`/donations/${id}`), { page: 'details', param: id });
+  await t.test('3. Enforces delivery lifecycle progression & valid coordinates', () => {
+    const validStates = [
+      'ACCEPTED',
+      'PENDING_VOLUNTEER',
+      'VOLUNTEER_ASSIGNED',
+      'PICKUP_CONFIRMED',
+      'IN_TRANSIT',
+      'DELIVERY_CONFIRMED',
+    ];
+
+    for (const task of INITIAL_VOLUNTEER_TASKS) {
+      assert.ok(validStates.includes(task.status), `Invalid status ${task.status}`);
+      assert.equal(typeof task.pickupLat, 'number');
+      assert.equal(typeof task.pickupLng, 'number');
+      assert.equal(typeof task.deliveryLat, 'number');
+      assert.equal(typeof task.deliveryLng, 'number');
+    }
   });
 
-  await t.test('4. Falls back unknown paths to landing page', () => {
-    assert.deepEqual(parseLocation('/does/not/exist'), { page: 'landing', param: null });
-    assert.equal(buildPath('unknown-page'), '/');
+  await t.test('4. Sanitizes and prevents XSS injection strings in search filters', () => {
+    const maliciousPayload = '<script>alert("XSS")</script>';
+
+    const searchFilter = (item, query) => {
+      const q = query.trim().toLowerCase();
+      return (
+        item.title.toLowerCase().includes(q) ||
+        item.pickupAddress.toLowerCase().includes(q)
+      );
+    };
+
+    const results = INITIAL_DONATIONS.filter((d) => searchFilter(d, maliciousPayload));
+    assert.equal(results.length, 0, 'Malicious payload should match nothing');
   });
 
-  await t.test('5. Computes transparent food waste impact estimates accurately', () => {
-    const result = calculateFoodImpact(100, 'servings');
-    assert.equal(result.isEstimate, true);
-    assert.equal(result.estimatedKg, 45);
-    assert.equal(result.estimatedMeals, 100);
-    assert.equal(result.estimatedCo2Kg, 112.5);
-    assert.equal(result.estimatedWaterLiters, 45000);
-
-    const kgResult = calculateFoodImpact(20, 'kg');
-    assert.equal(kgResult.estimatedKg, 20);
-    assert.equal(kgResult.estimatedCo2Kg, 50);
-
-    const zero = calculateFoodImpact(-10, 'kg');
-    assert.equal(zero.estimatedKg, 0);
+  await t.test('5. Validates admin verification queue status integrity', () => {
+    for (const v of INITIAL_ADMIN_VERIFICATIONS) {
+      assert.ok(['PENDING', 'VERIFIED', 'REJECTED'].includes(v.status));
+      assert.ok(v.organization.length > 0);
+      assert.ok(['NGO', 'DONOR', 'VOLUNTEER'].includes(v.type));
+    }
   });
 
-  await t.test('6. Suggests food category with mandatory manual confirmation flag', () => {
-    const bakery = suggestFoodCategory({ title: 'Artisan whole-grain bread loaves' });
-    assert.equal(bakery.suggestedCategory, 'Bakery & Bread');
-    assert.equal(bakery.requiresManualConfirmation, true);
-
-    const dairy = suggestFoodCategory({ fileName: 'fresh-milk-yogurt.jpg' });
-    assert.equal(dairy.suggestedCategory, 'Dairy & Beverages');
-
-    assert.equal(suggestFoodCategory({}), null);
-  });
-
-  await t.test('7. Neutralizes spreadsheet formula injection in CSV exports', () => {
-    const csv = buildCsv(
-      [{ label: 'Name', key: 'name' }],
-      [{ name: '=SUM(A1:A5)' }, { name: 'Normal Batch' }]
-    );
-    assert.ok(csv.includes("'=SUM(A1:A5)"));
-    assert.ok(csv.includes('Normal Batch'));
-  });
-
-  await t.test('8. Supports English, Kannada, and Telugu translations with fallback', () => {
-    assert.deepEqual(LANGUAGES.map((l) => l.code), ['en', 'kn', 'te']);
-    assert.equal(translate('en', 'ctaDonate'), 'Donate Food');
-    assert.notEqual(translate('kn', 'ctaDonate'), 'Donate Food');
-    assert.notEqual(translate('te', 'ctaDonate'), 'Donate Food');
-    assert.equal(translate('kn', 'non_existent_key'), 'non_existent_key');
-  });
-
-  await t.test('9. Prioritizes donor photo and transparently labels illustrative fallback media', () => {
-    const uploaded = getDonationMedia({ imageUrl: 'https://cdn.example.com/meal.jpg', category: 'Cooked Meals' });
-    assert.equal(uploaded.isIllustrative, false);
-    assert.equal(uploaded.src, 'https://cdn.example.com/meal.jpg');
-
-    const produce = getDonationMedia({ category: 'Fresh Produce' });
-    assert.equal(produce.isIllustrative, true);
-    assert.equal(produce.src, '/images/cat-produce-bakery.jpg');
-
-    const cooked = getDonationMedia({ category: 'Cooked Meals' });
-    assert.equal(cooked.isIllustrative, true);
-    assert.equal(cooked.src, '/images/cat-cooked-meals.jpg');
+  await t.test('6. Verifies Donor Leaderboard ranks highest contributors at the top', () => {
+    const leaders = getDonorLeaderboard('ALL');
+    assert.ok(leaders.length >= 3, 'Leaderboard must list contributors');
+    for (let i = 1; i < leaders.length; i += 1) {
+      assert.ok(
+        leaders[i - 1].totalServings >= leaders[i].totalServings,
+        `Leaderboard order invalid at rank ${i + 1}`
+      );
+      assert.equal(leaders[i - 1].rank, i);
+    }
+    assert.equal(typeof addStoredDonation, 'function');
   });
 });

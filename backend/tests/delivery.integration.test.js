@@ -140,16 +140,8 @@ prisma.delivery.updateMany = async ({ where, data }) => {
   for (let i = 0; i < store.deliveries.length; i++) {
     const d = store.deliveries[i];
     if (where.id && d.id !== where.id) continue;
-    if (where.status) {
-      if (typeof where.status === 'object' && Array.isArray(where.status.in)) {
-        if (!where.status.in.includes(d.status)) continue;
-      } else if (d.status !== where.status) {
-        continue;
-      }
-    }
+    if (where.status && d.status !== where.status) continue;
     if (where.volunteerId !== undefined && d.volunteerId !== where.volunteerId) continue;
-    if (where.pickupQrUsedAt !== undefined && d.pickupQrUsedAt !== where.pickupQrUsedAt) continue;
-    if (where.deliveryQrUsedAt !== undefined && d.deliveryQrUsedAt !== where.deliveryQrUsedAt) continue;
     store.deliveries[i] = { ...d, ...data, updatedAt: new Date() };
     count++;
   }

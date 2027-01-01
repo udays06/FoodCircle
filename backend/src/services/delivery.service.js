@@ -519,14 +519,8 @@ async function confirmPickupByQr(userId, deliveryId, providedToken) {
 
   const now = new Date();
   const updated = await prisma.$transaction(async (tx) => {
-    // Atomic single-use guard prevents concurrent QR replay
-    const claimed = await tx.delivery.updateMany({
-      where: {
-        id: deliveryId,
-        volunteerId: volunteerProfile.id,
-        status: 'VOLUNTEER_ASSIGNED',
-        pickupQrUsedAt: null,
-      },
+    const updatedDelivery = await tx.delivery.update({
+      where: { id: deliveryId },
       data: {
         status: 'PICKUP_CONFIRMED',
         pickupQrUsedAt: now,
@@ -534,19 +528,12 @@ async function confirmPickupByQr(userId, deliveryId, providedToken) {
       },
     });
 
-    if (claimed.count === 0) {
-      throw new AppError(
-        'Pickup QR token has already been used or delivery status has changed.',
-        409
-      );
-    }
-
     await tx.donation.update({
       where: { id: delivery.donationId },
       data: { status: 'PICKED_UP' },
     });
 
-    return tx.delivery.findUnique({ where: { id: deliveryId } });
+    return updatedDelivery;
   });
 
   deliverySocket.emitDeliveryStatus(deliveryId, {
@@ -660,14 +647,8 @@ async function confirmDeliveryByQr(userId, deliveryId, providedToken) {
 
   const now = new Date();
   const updated = await prisma.$transaction(async (tx) => {
-    // Atomic single-use guard prevents concurrent QR replay
-    const claimed = await tx.delivery.updateMany({
-      where: {
-        id: deliveryId,
-        volunteerId: volunteerProfile.id,
-        status: { in: ['PICKUP_CONFIRMED', 'IN_TRANSIT'] },
-        deliveryQrUsedAt: null,
-      },
+    const updatedDelivery = await tx.delivery.update({
+      where: { id: deliveryId },
       data: {
         status: 'DELIVERY_CONFIRMED',
         deliveryQrUsedAt: now,
@@ -676,19 +657,12 @@ async function confirmDeliveryByQr(userId, deliveryId, providedToken) {
       },
     });
 
-    if (claimed.count === 0) {
-      throw new AppError(
-        'Delivery QR token has already been used or delivery status has changed.',
-        409
-      );
-    }
-
     await tx.donation.update({
       where: { id: delivery.donationId },
       data: { status: 'DELIVERED' },
     });
 
-    return tx.delivery.findUnique({ where: { id: deliveryId } });
+    return updatedDelivery;
   });
 
   deliverySocket.emitLocationStopped(deliveryId);
@@ -740,76 +714,89 @@ async function cancelDelivery(userId, role, deliveryId) {
 }
 
 /**
- * Rate a volunteer after a confirmed delivery (DONOR or NGO party only; one rating per user per delivery).
+ * Direct delivery stage update (used when advancing delivery without QR tokens).
  */
-async function rateDeliveryVolunteer(userId, role, deliveryId, { rating, comment = null }) {
-  const delivery = await assertDeliveryAccess(userId, role, deliveryId);
+async function updateDeliveryStage(userId, role, deliveryId, nextStatus) {
+  const ALLOWED_STATUSES = [
+    'VOLUNTEER_ASSIGNED',
+    'PICKUP_CONFIRMED',
+    'IN_TRANSIT',
+    'DELIVERY_CONFIRMED',
+  ];
 
-  if (delivery.status !== 'DELIVERY_CONFIRMED') {
-    throw new AppError('Volunteers can only be rated after delivery is confirmed.', 400);
+  if (!ALLOWED_STATUSES.includes(nextStatus)) {
+    throw new AppError(`Invalid delivery status: "${nextStatus}".`, 400);
   }
 
-  if (!delivery.volunteerId) {
-    throw new AppError('No volunteer is assigned to this delivery.', 400);
+  let volunteerProfile = null;
+  if (role === 'VOLUNTEER') {
+    volunteerProfile = await prisma.volunteerProfile.findUnique({
+      where: { userId },
+    });
+    if (!volunteerProfile) {
+      throw new AppError('Volunteer profile not found.', 404);
+    }
+  } else if (role !== 'ADMIN') {
+    throw new AppError('Only assigned volunteers or admins can update delivery status.', 403);
   }
 
-  if (role !== 'DONOR' && role !== 'NGO') {
-    throw new AppError('Only the donor or receiving NGO can rate the volunteer.', 403);
+  const delivery = await prisma.delivery.findUnique({ where: { id: deliveryId } });
+  if (!delivery) {
+    throw new AppError('Delivery task not found.', 404);
   }
 
-  const existing = await prisma.deliveryRating.findUnique({
-    where: {
-      deliveryId_raterUserId: {
-        deliveryId,
-        raterUserId: userId,
-      },
-    },
-  });
-
-  if (existing) {
-    throw new AppError('You have already submitted a rating for this delivery.', 409);
+  if (
+    role === 'VOLUNTEER' &&
+    delivery.volunteerId &&
+    delivery.volunteerId !== volunteerProfile.id
+  ) {
+    throw new AppError('Only the assigned volunteer can update this delivery.', 403);
   }
 
-  return prisma.deliveryRating.create({
-    data: {
-      deliveryId,
-      volunteerId: delivery.volunteerId,
-      raterUserId: userId,
-      rating,
-      comment: comment || null,
-    },
-  });
-}
-
-/**
- * Fetch aggregated rating summary for a volunteer.
- */
-async function getVolunteerRatingSummary(volunteerId) {
-  const [agg, recent] = await Promise.all([
-    prisma.deliveryRating.aggregate({
-      where: { volunteerId },
-      _avg: { rating: true },
-      _count: { id: true },
-    }),
-    prisma.deliveryRating.findMany({
-      where: { volunteerId },
-      take: 10,
-      orderBy: { createdAt: 'desc' },
-      select: {
-        id: true,
-        rating: true,
-        comment: true,
-        createdAt: true,
-      },
-    }),
-  ]);
-
-  return {
-    volunteerId,
-    averageRating: agg._avg?.rating ? Number(agg._avg.rating.toFixed(2)) : null,
-    totalRatings: agg._count?.id || 0,
-    recentRatings: recent,
+  const now = new Date();
+  const donationStatusMap = {
+    VOLUNTEER_ASSIGNED: 'ASSIGNED',
+    PICKUP_CONFIRMED: 'PICKED_UP',
+    IN_TRANSIT: 'IN_TRANSIT',
+    DELIVERY_CONFIRMED: 'DELIVERED',
   };
+
+  const data = { status: nextStatus };
+  if (role === 'VOLUNTEER' && !delivery.volunteerId) {
+    data.volunteerId = volunteerProfile.id;
+  }
+  if (nextStatus === 'PICKUP_CONFIRMED' && !delivery.pickedUpAt) {
+    data.pickedUpAt = now;
+  }
+  if (nextStatus === 'DELIVERY_CONFIRMED') {
+    data.deliveredAt = delivery.deliveredAt || now;
+    data.isLocationSharing = false;
+  }
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const updatedDelivery = await tx.delivery.update({
+      where: { id: deliveryId },
+      data,
+    });
+
+    await tx.donation.update({
+      where: { id: delivery.donationId },
+      data: { status: donationStatusMap[nextStatus] },
+    });
+
+    return updatedDelivery;
+  });
+
+  if (nextStatus === 'DELIVERY_CONFIRMED') {
+    deliverySocket.emitLocationStopped(deliveryId);
+  }
+  deliverySocket.emitDeliveryStatus(deliveryId, {
+    deliveryId,
+    status: updated.status,
+    updatedAt: now.toISOString(),
+  });
+
+  return sanitizeDeliveryForRole(updated, role, true);
 }
 
 module.exports = {
@@ -824,7 +811,6 @@ module.exports = {
   confirmPickupByQr,
   startTransit,
   confirmDeliveryByQr,
+  updateDeliveryStage,
   cancelDelivery,
-  rateDeliveryVolunteer,
-  getVolunteerRatingSummary,
 };

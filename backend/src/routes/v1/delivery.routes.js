@@ -6,7 +6,6 @@ const {
   requestVolunteerSchema,
   qrTokenSchema,
   locationUpdateSchema,
-  ratingSchema,
 } = require('../../validators/delivery.validator');
 
 const router = express.Router();
@@ -66,20 +65,18 @@ router.post(
   deliveryController.confirmDelivery
 );
 
+// Direct delivery stage progression (assigned Volunteer or Admin)
+router.patch(
+  '/:deliveryId/status',
+  authorize('VOLUNTEER', 'ADMIN'),
+  deliveryController.updateStatus
+);
+
 // Cancel delivery (NGO or Admin)
 router.patch(
   '/:deliveryId/cancel',
   authorize('NGO', 'ADMIN'),
   deliveryController.cancel
-);
-
-// Volunteer performance ratings (post-delivery feedback)
-router.get('/volunteers/:volunteerId/rating', deliveryController.getVolunteerRating);
-router.post(
-  '/:deliveryId/rating',
-  authorize('DONOR', 'NGO'),
-  validate({ body: ratingSchema }),
-  deliveryController.rateVolunteer
 );
 
 module.exports = router;

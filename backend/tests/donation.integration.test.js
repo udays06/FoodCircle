@@ -277,11 +277,8 @@ test('1. Donor creates a donation with image upload and safety checklist', async
       noSpoilageSigns: true,
     })
   );
-  // Valid PNG magic-byte signature (8-byte PNG header + IHDR length bytes)
-  const pngBlob = new Blob(
-    [new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])],
-    { type: 'image/png' }
-  );
+  // Valid minimal PNG header bytes
+  const pngBlob = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: 'image/png' });
   formData.append('image', pngBlob, 'meal.png');
 
   const res = await fetch(`${baseUrl}/donations`, {

@@ -1,16 +1,23 @@
 import React, { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { escapeHtml } from '../utils/escapeHtml';
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 function createPinIcon(emoji, bgColor, label, isPulsing = false) {
-  const safeLabel = label ? escapeHtml(label) : '';
   return L.divIcon({
     className: 'fc-map-pin-wrapper',
     html: `
-      <div class="fc-map-pin ${isPulsing ? 'fc-map-pin-pulse' : ''}" style="background:${escapeHtml(bgColor)};">
+      <div class="fc-map-pin ${isPulsing ? 'fc-map-pin-pulse' : ''}" style="background:${bgColor};">
         <span class="fc-map-pin-emoji">${emoji}</span>
-        ${safeLabel ? `<span class="fc-map-pin-label">${safeLabel}</span>` : ''}
+        ${label ? `<span class="fc-map-pin-label">${label}</span>` : ''}
       </div>
     `,
     iconSize: [36, 36],
@@ -37,7 +44,7 @@ export function DeliveryMap({
   const accuracyCircleRef = useRef(null);
   const trailLineRef = useRef(null);
   const trailCoordsRef = useRef([]);
-  const fittedRouteKeyRef = useRef('');
+  const hasFittedBoundsRef = useRef(false);
   const followVolunteerRef = useRef(true);
 
   // Initialize map once
@@ -89,7 +96,7 @@ export function DeliveryMap({
         accuracyCircleRef.current = null;
         trailLineRef.current = null;
         trailCoordsRef.current = [];
-        fittedRouteKeyRef.current = '';
+        hasFittedBoundsRef.current = false;
         followVolunteerRef.current = true;
       }
     };
@@ -112,8 +119,8 @@ export function DeliveryMap({
         .bindPopup(
           `<div style="font-family:Inter,sans-serif;font-size:13px;">
             <strong style="color:#06571a;">Pickup Kitchen</strong><br/>
-            <span>${escapeHtml(pickup.name || 'Donor Kitchen')}</span><br/>
-            <small style="color:#475569;">${escapeHtml(pickup.address || '')}</small>
+            <span>${pickup.name || 'Donor Kitchen'}</span><br/>
+            <small style="color:#475569;">${pickup.address || ''}</small>
           </div>`
         )
         .addTo(map);
@@ -128,8 +135,8 @@ export function DeliveryMap({
         .bindPopup(
           `<div style="font-family:Inter,sans-serif;font-size:13px;">
             <strong style="color:#ea580c;">Recipient NGO</strong><br/>
-            <span>${escapeHtml(delivery.name || 'Community Kitchen')}</span><br/>
-            <small style="color:#475569;">${escapeHtml(delivery.address || '')}</small>
+            <span>${delivery.name || 'Community Kitchen'}</span><br/>
+            <small style="color:#475569;">${delivery.address || ''}</small>
           </div>`
         )
         .addTo(map);
@@ -158,14 +165,13 @@ export function DeliveryMap({
       }
     }
 
-    const routeKey = `${pickup?.lat ?? ''},${pickup?.lng ?? ''}|${delivery?.lat ?? ''},${delivery?.lng ?? ''}`;
-    if (bounds.length > 0 && fittedRouteKeyRef.current !== routeKey) {
+    if (!hasFittedBoundsRef.current && bounds.length > 0) {
       if (bounds.length > 1) {
         map.fitBounds(bounds, { padding: [48, 48] });
       } else {
         map.setView(bounds[0], 14);
       }
-      fittedRouteKeyRef.current = routeKey;
+      hasFittedBoundsRef.current = true;
     }
   }, [pickup, delivery, route]);
 
@@ -190,8 +196,8 @@ export function DeliveryMap({
       const volName = escapeHtml(volunteerLocation.name || 'Volunteer Live GPS');
       const popupHtml = `<div style="font-family:Inter,sans-serif;font-size:13px;">
         <strong>${volName}</strong><br/>
-        <span style="color:#06571a;">● Live Coordinates</span><br/>
-        <small style="color:#334155;">${escapeHtml(Number(volunteerLocation.lat).toFixed(6))}, ${escapeHtml(Number(volunteerLocation.lng).toFixed(6))}</small>${accuracyLabel}${updatedLabel}
+        <span style="color:#06571a;">● Live</span><br/>
+        <small style="color:#334155;">${volunteerLocation.lat}, ${volunteerLocation.lng}</small>${accuracyLabel}${updatedLabel}
       </div>`;
 
       // Record real movement trail when coordinates change

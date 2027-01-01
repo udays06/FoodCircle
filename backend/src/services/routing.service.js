@@ -1,5 +1,4 @@
-const { calculateDistanceKm } = require('../utils/geo');
-const environment = require('../config/environment');
+const { calculateDistanceKm } = require('./matching.service');
 const logger = require('../utils/logger');
 
 const DEFAULT_ROUTING_URL = 'https://router.project-osrm.org/route/v1/driving';
@@ -38,7 +37,7 @@ async function getRoute(origin, destination, fetchImpl = fetch) {
     [destination.lat, destination.lng],
   ];
 
-  const baseUrl = environment.routingApiUrl || DEFAULT_ROUTING_URL;
+  const baseUrl = process.env.ROUTING_API_URL || DEFAULT_ROUTING_URL;
   const url = `${baseUrl}/${origin.lng},${origin.lat};${destination.lng},${destination.lat}?overview=full&geometries=geojson`;
 
   try {

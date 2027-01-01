@@ -46,10 +46,6 @@ export function getDeliveryRoute(deliveryId) {
   return request(`/deliveries/${deliveryId}/route`);
 }
 
-export function getDeliveryLiveLocation(deliveryId) {
-  return request(`/catalog/deliveries/${encodeURIComponent(deliveryId)}/location`);
-}
-
 export function updateVolunteerLocation(deliveryId, { latitude, longitude, consentGranted }) {
   return request(`/deliveries/${deliveryId}/location`, {
     method: 'POST',
@@ -83,13 +79,9 @@ export function confirmDelivery(deliveryId, token) {
   });
 }
 
-export function rateVolunteer(deliveryId, { rating, comment }) {
-  return request(`/deliveries/${deliveryId}/rating`, {
-    method: 'POST',
-    body: JSON.stringify({ rating, comment }),
+export function updateDeliveryStatus(deliveryId, status) {
+  return request(`/deliveries/${deliveryId}/status`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status }),
   });
-}
-
-export function getVolunteerRating(volunteerId) {
-  return request(`/deliveries/volunteers/${encodeURIComponent(volunteerId)}/rating`);
 }

@@ -8,7 +8,6 @@ import {
 } from '../components/ui';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
-import * as notificationService from '../services/notificationService';
 
 export function ProfileSettingsPage({ onNavigate }) {
   const { theme, toggleTheme } = useTheme();
@@ -23,17 +22,7 @@ export function ProfileSettingsPage({ onNavigate }) {
     phone: user?.phone || '',
     organization: user?.organizationName || '',
     address: user?.address || '',
-    serviceArea: user?.serviceArea || '',
-    vehicleType: user?.volunteerProfile?.vehicleType || '',
   });
-
-  const [prefs, setPrefs] = useState({
-    requestAlerts: true,
-    deliveryAlerts: true,
-    expiryAlerts: true,
-    verificationAlerts: true,
-  });
-  const [savingPrefs, setSavingPrefs] = useState(false);
 
   useEffect(() => {
     if (user) {
@@ -43,27 +32,16 @@ export function ProfileSettingsPage({ onNavigate }) {
         phone: user.phone || '',
         organization: user.organizationName || '',
         address: user.address || '',
-        serviceArea: user.serviceArea || '',
-        vehicleType: user.volunteerProfile?.vehicleType || '',
       });
     }
   }, [user]);
 
-  useEffect(() => {
-    if (!user) return () => {};
-    let cancelled = false;
-    notificationService
-      .getPreferences()
-      .then((res) => {
-        if (!cancelled && res?.preferences) {
-          setPrefs(res.preferences);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [user]);
+  const [prefs, setPrefs] = useState({
+    requestAlerts: true,
+    deliveryAlerts: true,
+    expiryAlerts: true,
+    verificationAlerts: true,
+  });
 
   if (!user) {
     return (
@@ -95,12 +73,6 @@ export function ProfileSettingsPage({ onNavigate }) {
       if (user.role === 'DONOR' || user.role === 'NGO') {
         updates.organizationName = profile.organization.trim();
       }
-      if (user.role === 'NGO' || user.role === 'VOLUNTEER') {
-        updates.serviceArea = profile.serviceArea.trim() || undefined;
-      }
-      if (user.role === 'VOLUNTEER') {
-        updates.vehicleType = profile.vehicleType.trim() || undefined;
-      }
       await updateProfile(updates);
       setFeedback('Your profile details have been saved to the database.');
       setTimeout(() => setFeedback(''), 4000);
@@ -111,41 +83,22 @@ export function ProfileSettingsPage({ onNavigate }) {
     }
   };
 
-  const handlePrefToggle = async (key) => {
-    const nextValue = !prefs[key];
-    setPrefs((prev) => ({ ...prev, [key]: nextValue }));
-    setSavingPrefs(true);
-    setErrorMsg('');
-    try {
-      const res = await notificationService.updatePreferences({ [key]: nextValue });
-      if (res?.preferences) setPrefs(res.preferences);
-      setFeedback('Notification preference saved.');
-      setTimeout(() => setFeedback(''), 3000);
-    } catch (err) {
-      setPrefs((prev) => ({ ...prev, [key]: !nextValue }));
-      setErrorMsg(err.message || 'Failed to update notification preference.');
-    } finally {
-      setSavingPrefs(false);
-    }
-  };
-
   return (
     <PageContainer
       eyebrow="Account Settings"
       title="Profile &amp; Preferences"
-      subtitle="Manage your contact details, organization address, theme, and real notification preferences."
+      subtitle="Manage your contact details, organization address, and notification preferences."
     >
       {feedback && (
-        <div className="fc-alert fc-alert-success" style={{ marginBottom: '1.25rem' }}>
+        <div style={{ backgroundColor: 'var(--color-mint)', border: '1px solid var(--color-mint-border)', padding: '0.75rem 1rem', borderRadius: 'var(--radius-sm)', fontSize: '0.88rem', color: 'var(--color-forest)', fontWeight: 600, display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
           <span>✓ {feedback}</span>
-          <button type="button" onClick={() => setFeedback('')} className="fc-alert-close">×</button>
+          <button type="button" onClick={() => setFeedback('')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', fontWeight: 'bold' }}>×</button>
         </div>
       )}
 
       {errorMsg && (
-        <div className="fc-alert fc-alert-error" style={{ marginBottom: '1.25rem' }}>
-          <span>⚠ {errorMsg}</span>
-          <button type="button" onClick={() => setErrorMsg('')} className="fc-alert-close">×</button>
+        <div style={{ backgroundColor: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.35)', padding: '0.75rem 1rem', borderRadius: 'var(--radius-sm)', fontSize: '0.88rem', color: '#ef4444', fontWeight: 600, marginBottom: '1.5rem' }}>
+          ⚠ {errorMsg}
         </div>
       )}
 
@@ -193,25 +146,6 @@ export function ProfileSettingsPage({ onNavigate }) {
               onChange={(e) => setProfile({ ...profile, address: e.target.value })}
             />
 
-            {(user.role === 'NGO' || user.role === 'VOLUNTEER') && (
-              <Input
-                id="profile-area"
-                label="Service Area"
-                value={profile.serviceArea}
-                onChange={(e) => setProfile({ ...profile, serviceArea: e.target.value })}
-              />
-            )}
-
-            {user.role === 'VOLUNTEER' && (
-              <Input
-                id="profile-vehicle"
-                label="Vehicle Type"
-                value={profile.vehicleType}
-                onChange={(e) => setProfile({ ...profile, vehicleType: e.target.value })}
-                placeholder="e.g. Scooter, Van, Bicycle"
-              />
-            )}
-
             <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '0.5rem' }}>
               <Button type="submit" disabled={saving}>
                 {saving ? 'Saving...' : 'Save Changes'}
@@ -225,7 +159,7 @@ export function ProfileSettingsPage({ onNavigate }) {
             <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', marginBottom: '1rem' }}>
               Switch between Light and Dark interface modes according to your preference.
             </p>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div>
                 <strong>Active Theme</strong>
                 <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
@@ -240,22 +174,41 @@ export function ProfileSettingsPage({ onNavigate }) {
 
           <Card title="Notification Preferences">
             <div style={{ display: 'grid', gap: '0.75rem', fontSize: '0.88rem' }}>
-              {[
-                ['requestAlerts', 'Instant alerts when an NGO requests a food batch or a donor responds'],
-                ['deliveryAlerts', 'Live dispatch and courier handover updates'],
-                ['expiryAlerts', 'Urgent alerts when food approaches its expiry deadline'],
-                ['verificationAlerts', 'Account verification status changes'],
-              ].map(([key, label]) => (
-                <label key={key} style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    disabled={savingPrefs}
-                    checked={Boolean(prefs[key])}
-                    onChange={() => handlePrefToggle(key)}
-                  />
-                  <span>{label}</span>
-                </label>
-              ))}
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={prefs.requestAlerts}
+                  onChange={(e) => setPrefs({ ...prefs, requestAlerts: e.target.checked })}
+                />
+                <span>Instant alerts when an NGO requests a food batch</span>
+              </label>
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={prefs.deliveryAlerts}
+                  onChange={(e) => setPrefs({ ...prefs, deliveryAlerts: e.target.checked })}
+                />
+                <span>Live dispatch and courier handover updates</span>
+              </label>
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={prefs.expiryAlerts}
+                  onChange={(e) => setPrefs({ ...prefs, expiryAlerts: e.target.checked })}
+                />
+                <span>Urgent countdown alerts when food approaches expiry deadline</span>
+              </label>
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={prefs.verificationAlerts}
+                  onChange={(e) => setPrefs({ ...prefs, verificationAlerts: e.target.checked })}
+                />
+                <span>Account verification status changes</span>
+              </label>
             </div>
           </Card>
         </div>

@@ -1,37 +1,44 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { PageContainer, Card, Badge, Button, Input } from '../components/ui';
-import * as catalogService from '../services/catalogService';
+import { getDonorLeaderboard } from '../data/store';
 
 const PODIUM_STYLES = {
-  1: { medal: '🥇', border: '2px solid #f59e0b', badgeTone: 'terracotta' },
-  2: { medal: '🥈', border: '1.5px solid #94a3b8', badgeTone: 'mint' },
-  3: { medal: '🥉', border: '1.5px solid #d97706', badgeTone: 'sage' },
+  1: {
+    medal: '🥇',
+    label: '1st Place',
+    border: '2px solid #f59e0b',
+    accentBg: 'linear-gradient(135deg, rgba(245, 158, 11, 0.14), rgba(6, 87, 26, 0.06))',
+    badgeTone: 'terracotta',
+  },
+  2: {
+    medal: '🥈',
+    label: '2nd Place',
+    border: '1.5px solid #94a3b8',
+    accentBg: 'linear-gradient(135deg, rgba(148, 163, 184, 0.14), rgba(6, 87, 26, 0.04))',
+    badgeTone: 'mint',
+  },
+  3: {
+    medal: '🥉',
+    label: '3rd Place',
+    border: '1.5px solid #d97706',
+    accentBg: 'linear-gradient(135deg, rgba(217, 119, 6, 0.12), rgba(6, 87, 26, 0.04))',
+    badgeTone: 'sage',
+  },
 };
 
 export function LeaderboardPage({ onNavigate }) {
   const [category, setCategory] = useState('ALL');
   const [search, setSearch] = useState('');
-  const [leaders, setLeaders] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [leaders, setLeaders] = useState(() => getDonorLeaderboard('ALL'));
 
   useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError('');
-    catalogService
-      .getLeaderboard(category)
-      .then((res) => {
-        if (!cancelled) setLeaders(res?.leaderboard || []);
-      })
-      .catch((err) => {
-        if (!cancelled) setError(err.message || 'Unable to load leaderboard.');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+    const sync = () => setLeaders(getDonorLeaderboard(category));
+    sync();
+    window.addEventListener('fc-store-updated', sync);
+    window.addEventListener('storage', sync);
     return () => {
-      cancelled = true;
+      window.removeEventListener('fc-store-updated', sync);
+      window.removeEventListener('storage', sync);
     };
   }, [category]);
 
@@ -52,116 +59,188 @@ export function LeaderboardPage({ onNavigate }) {
     <PageContainer
       eyebrow="Community Impact Rankings"
       title="Donor Leaderboard"
-      subtitle="Live rankings computed directly from non-cancelled donations and completed deliveries in the database."
+      subtitle="Recognizing commercial kitchens, grocers, and bakeries leading surplus food rescue."
       actions={
-        <Button variant="secondary" onClick={() => onNavigate('listings')}>
-          Browse Live Surplus
+        <Button onClick={() => onNavigate('donor-dashboard')}>
+          + Donate Surplus &amp; Climb Ranks
         </Button>
       }
     >
-      {error && (
-        <div className="fc-alert fc-alert-error" style={{ marginBottom: '1rem' }}>
-          ⚠ {error}
-        </div>
-      )}
-
+      {/* Top 3 Podium */}
       {topThree.length > 0 && (
-        <div className="grid-3" style={{ marginBottom: '1.5rem' }}>
-          {topThree.map((donor) => {
-            const style = PODIUM_STYLES[donor.rank] || {};
-            return (
-              <Card
-                key={donor.id || donor.donorName}
-                title={`${style.medal || ''} ${donor.donorName}`}
-                subtitle={`${donor.donorType} • ${donor.city}`}
-                badge={<Badge tone={style.badgeTone || 'mint'}>#{donor.rank} • {donor.badge}</Badge>}
-                style={{ border: style.border }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem' }}>
-                  <span><strong>{donor.deliveredBatches}</strong> delivered</span>
-                  <span><strong>{(Number(donor.totalQuantity) || 0).toLocaleString()}</strong> total units</span>
+        <section style={{ marginBottom: '2.25rem' }}>
+          <div className="grid-3">
+            {topThree.map((donor) => {
+              const styleCfg = PODIUM_STYLES[donor.rank] || PODIUM_STYLES[3];
+              return (
+                <div
+                  key={donor.donorName}
+                  className="ui-card fc-animate-in fc-hover-lift"
+                  style={{
+                    border: styleCfg.border,
+                    background: styleCfg.accentBg,
+                    padding: '1.35rem',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    gap: '0.85rem',
+                  }}
+                >
+                  <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.65rem' }}>
+                      <span style={{ fontSize: '1.65rem' }}>{styleCfg.medal}</span>
+                      <Badge tone={styleCfg.badgeTone}>{styleCfg.label}</Badge>
+                    </div>
+
+                    <h3 style={{ fontSize: '1.18rem', marginBottom: '0.2rem' }}>{donor.donorName}</h3>
+                    <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                      {donor.donorType} • {donor.city}
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(3, 1fr)',
+                      gap: '0.5rem',
+                      backgroundColor: 'var(--bg-surface)',
+                      padding: '0.75rem',
+                      borderRadius: 'var(--radius-sm)',
+                      border: '1px solid var(--border-color)',
+                      textAlign: 'center',
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--color-forest)' }}>
+                        {donor.totalServings.toLocaleString()}
+                      </div>
+                      <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>Servings</div>
+                    </div>
+                    <div>
+                      <div style={{ fontSize: '1.05rem', fontWeight: 700 }}>
+                        {donor.totalKg.toLocaleString()} kg
+                      </div>
+                      <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>Weight</div>
+                    </div>
+                    <div>
+                      <div style={{ fontSize: '1.05rem', fontWeight: 700 }}>
+                        {donor.totalBatches}
+                      </div>
+                      <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>Batches</div>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.78rem' }}>
+                    <Badge tone="mint">{donor.badge}</Badge>
+                    {donor.verified && (
+                      <span style={{ color: 'var(--color-forest)', fontWeight: 600 }}>✓ Verified Partner</span>
+                    )}
+                  </div>
                 </div>
-              </Card>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        </section>
       )}
 
-      <Card style={{ marginBottom: '1.5rem' }}>
-        <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+      {/* Filter & Full Rankings Table */}
+      <Card
+        title="Full Contributor Standings"
+        subtitle="Ranked automatically by verified surplus servings donated. New batches update standings immediately."
+      >
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'flex-end',
+            flexWrap: 'wrap',
+            gap: '1rem',
+            marginBottom: '1.25rem',
+          }}
+        >
+          <div className="geo-pills">
             {['ALL', 'Cooked Meals', 'Bakery & Bread', 'Fresh Produce', 'Dairy & Beverages'].map((cat) => (
-              <Button
+              <button
                 key={cat}
-                size="sm"
-                variant={category === cat ? 'primary' : 'secondary'}
+                type="button"
+                className={`geo-filter-pill ${category === cat ? 'is-active' : ''}`}
                 onClick={() => setCategory(cat)}
               >
-                {cat === 'ALL' ? 'All' : cat}
-              </Button>
+                {cat === 'ALL' ? 'All Categories' : cat}
+              </button>
             ))}
           </div>
-          <div style={{ minWidth: '240px', flex: '0 1 300px' }}>
+
+          <div style={{ minWidth: '240px' }}>
             <Input
-              id="lb-search"
-              label="Filter Donors"
+              id="leaderboard-search"
+              label="Find Donor"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search organization or area..."
+              placeholder="Search organization or city..."
             />
           </div>
         </div>
-      </Card>
 
-      {loading ? (
-        <Card><p style={{ color: 'var(--text-secondary)' }}>Loading donor rankings...</p></Card>
-      ) : filteredLeaders.length === 0 ? (
-        <Card title="No Donor Activity Found">
-          <p style={{ color: 'var(--text-secondary)' }}>
-            No active donors match the selected category or search query yet.
-          </p>
-        </Card>
-      ) : (
-        <Card title="Full Rankings">
-          <div className="table-wrap">
-            <table className="editorial-table">
-              <thead>
+        <div className="table-wrap">
+          <table className="editorial-table">
+            <thead>
+              <tr>
+                <th>Rank</th>
+                <th>Donor Organization</th>
+                <th>Category</th>
+                <th>Batches</th>
+                <th>Weight Rescued</th>
+                <th>Total Servings</th>
+                <th>Recognition</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredLeaders.length === 0 ? (
                 <tr>
-                  <th>Rank</th>
-                  <th>Organization</th>
-                  <th>Area</th>
-                  <th>Delivered Batches</th>
-                  <th>Total Batches</th>
-                  <th>Total Units</th>
-                  <th>Status</th>
+                  <td colSpan={7} style={{ textAlign: 'center', color: 'var(--text-secondary)', padding: '1.5rem' }}>
+                    No donors match this filter.
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {filteredLeaders.map((row) => (
-                  <tr key={row.id || row.donorName}>
-                    <td><strong>#{row.rank}</strong></td>
+              ) : (
+                filteredLeaders.map((donor) => (
+                  <tr key={donor.donorName}>
                     <td>
-                      <strong>{row.donorName}</strong>
+                      <strong
+                        style={{
+                          fontSize: '1rem',
+                          color: donor.rank <= 3 ? 'var(--color-saffron)' : 'var(--text-primary)',
+                        }}
+                      >
+                        #{donor.rank}
+                      </strong>
+                    </td>
+                    <td>
+                      <strong>{donor.donorName}</strong>
                       <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                        {row.donorType} • {row.primaryCategory}
+                        {donor.donorType} • {donor.city}
                       </div>
                     </td>
-                    <td>{row.city}</td>
-                    <td><strong>{row.deliveredBatches}</strong></td>
-                    <td>{row.totalBatches}</td>
-                    <td>{(Number(row.totalQuantity) || 0).toLocaleString()}</td>
+                    <td style={{ fontSize: '0.84rem' }}>{donor.primaryCategory}</td>
+                    <td>{donor.totalBatches}</td>
+                    <td>{donor.totalKg.toLocaleString()} kg</td>
                     <td>
-                      <Badge tone={row.verified ? 'forest' : 'neutral'}>
-                        {row.verified ? 'Verified' : 'Pending'}
+                      <strong style={{ color: 'var(--color-forest)', fontSize: '0.96rem' }}>
+                        {donor.totalServings.toLocaleString()}
+                      </strong>
+                    </td>
+                    <td>
+                      <Badge tone={donor.rank === 1 ? 'terracotta' : donor.rank <= 3 ? 'forest' : 'mint'}>
+                        {donor.badge}
                       </Badge>
                     </td>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-      )}
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </Card>
     </PageContainer>
   );
 }

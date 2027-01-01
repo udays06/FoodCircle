@@ -76,10 +76,3 @@ export function respondToRequest(requestId, action) {
     body: JSON.stringify({ action }),
   });
 }
-
-export function reportDonation(donationId, { reason, details }) {
-  return request(`/donations/${donationId}/report`, {
-    method: 'POST',
-    body: JSON.stringify({ reason, details }),
-  });
-}

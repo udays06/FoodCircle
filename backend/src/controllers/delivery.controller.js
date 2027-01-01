@@ -149,24 +149,15 @@ async function cancel(req, res, next) {
   }
 }
 
-async function rateVolunteer(req, res, next) {
+async function updateStatus(req, res, next) {
   try {
-    const rating = await deliveryService.rateDeliveryVolunteer(
+    const delivery = await deliveryService.updateDeliveryStage(
       req.user.id,
       req.user.role,
       req.params.deliveryId,
-      req.body
+      req.body?.status
     );
-    return sendSuccess(res, 201, 'Volunteer rating submitted', { rating });
-  } catch (error) {
-    return next(error);
-  }
-}
-
-async function getVolunteerRating(req, res, next) {
-  try {
-    const summary = await deliveryService.getVolunteerRatingSummary(req.params.volunteerId);
-    return sendSuccess(res, 200, 'Volunteer rating summary retrieved', summary);
+    return sendSuccess(res, 200, 'Delivery status updated', { delivery });
   } catch (error) {
     return next(error);
   }
@@ -184,7 +175,6 @@ module.exports = {
   confirmPickup,
   startTransit,
   confirmDelivery,
+  updateStatus,
   cancel,
-  rateVolunteer,
-  getVolunteerRating,
 };

@@ -4,4 +4,3 @@ export { Card } from './Card';
 export { Input, Select, Textarea } from './Input';
 export { Modal } from './Modal';
 export { PageContainer } from './PageContainer';
-export { Skeleton, SkeletonCard } from './Skeleton';

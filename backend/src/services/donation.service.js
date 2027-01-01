@@ -1,7 +1,5 @@
 const { prisma } = require('../config/database');
 const notificationService = require('./notification.service');
-const { calculateDistanceKm } = require('../utils/geo');
-const { storeDonationImage, deleteStoredImage } = require('../utils/storage');
 const AppError = require('../utils/AppError');
 
 const EDITABLE_STATUSES = ['AVAILABLE', 'REQUESTED'];
@@ -36,6 +34,17 @@ function buildSafetyWarnings({
   return warnings;
 }
 
+function calculateDistanceKm(lat1, lon1, lat2, lon2) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const R = 6371; // Earth radius in km
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return R * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+}
+
 async function getDonorProfileByUserId(userId) {
   const profile = await prisma.donorProfile.findUnique({ where: { userId } });
   if (!profile) {
@@ -57,7 +66,7 @@ async function getNgoProfileByUserId(userId) {
  */
 async function createDonation(userId, data, imageFile = null) {
   const donorProfile = await getDonorProfileByUserId(userId);
-  const imageUrl = imageFile ? await storeDonationImage(imageFile) : null;
+  const imageUrl = imageFile ? `/uploads/donations/${imageFile.filename}` : null;
   const safetyWarnings = buildSafetyWarnings(data);
 
   return prisma.donation.create({
@@ -144,36 +153,13 @@ async function updateDonation(userId, donationId, data, imageFile = null) {
   }
 
   if (imageFile) {
-    updateData.imageUrl = await storeDonationImage(imageFile);
-    if (donation.imageUrl) {
-      await deleteStoredImage(donation.imageUrl);
-    }
+    updateData.imageUrl = `/uploads/donations/${imageFile.filename}`;
   }
 
   const effectivePreparedAt = updateData.preparedAt || donation.preparedAt;
   const effectiveExpiresAt = updateData.expiresAt || donation.expiresAt;
   if (effectiveExpiresAt <= effectivePreparedAt) {
     throw new AppError('Expiry deadline must be after preparation time.', 400);
-  }
-
-  // Recompute safety warnings whenever safety-relevant fields change
-  if (
-    updateData.allergenInfo !== undefined ||
-    updateData.foodCategory !== undefined ||
-    updateData.storageRequirements !== undefined ||
-    updateData.expiresAt !== undefined
-  ) {
-    updateData.safetyWarnings = buildSafetyWarnings({
-      allergenInfo:
-        updateData.allergenInfo !== undefined ? updateData.allergenInfo : donation.allergenInfo,
-      foodCategory:
-        updateData.foodCategory !== undefined ? updateData.foodCategory : donation.foodCategory,
-      storageRequirements:
-        updateData.storageRequirements !== undefined
-          ? updateData.storageRequirements
-          : donation.storageRequirements,
-      expiresAt: effectiveExpiresAt,
-    });
   }
 
   return prisma.donation.update({
@@ -269,8 +255,16 @@ async function browseAvailableDonations(filters = {}) {
     expiresAt: { gt: now },
   };
 
+  if (filters.foodCategory) {
+    where.foodCategory = { contains: filters.foodCategory, mode: 'insensitive' };
+  }
+
   if (filters.minQuantity) {
     where.quantity = { gte: filters.minQuantity };
+  }
+
+  if (filters.location) {
+    where.pickupAddress = { contains: filters.location, mode: 'insensitive' };
   }
 
   if (filters.urgency && filters.urgency !== 'ALL') {
@@ -302,21 +296,6 @@ async function browseAvailableDonations(filters = {}) {
       },
     },
   });
-
-  // Case-insensitive filtering compatible with both SQLite and PostgreSQL
-  if (filters.foodCategory) {
-    const catNeedle = String(filters.foodCategory).trim().toLowerCase();
-    donations = donations.filter((d) =>
-      String(d.foodCategory || '').toLowerCase().includes(catNeedle)
-    );
-  }
-
-  if (filters.location) {
-    const locNeedle = String(filters.location).trim().toLowerCase();
-    donations = donations.filter((d) =>
-      String(d.pickupAddress || '').toLowerCase().includes(locNeedle)
-    );
-  }
 
   // Optional coordinate radius filtering
   if (filters.lat !== undefined && filters.lng !== undefined) {

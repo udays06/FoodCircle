@@ -1,9 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import DashboardLayout from '../layouts/DashboardLayout';
 import { Card, Badge, Button, Input, Modal } from '../components/ui';
-import { downloadCsv } from '../utils/csvExport';
-import { useToast } from '../context/ToastContext';
 import * as adminService from '../services/adminService';
+import { syncFromDatabase } from '../data/store';
 
 function getProfileInfo(user) {
   if (user.role === 'NGO' && user.ngoProfile) {
@@ -39,12 +38,9 @@ function getProfileInfo(user) {
 }
 
 export function AdminDashboardPage() {
-  const { showToast } = useToast();
   const [section, setSection] = useState('users');
   const [users, setUsers] = useState([]);
   const [donations, setDonations] = useState([]);
-  const [deliveries, setDeliveries] = useState([]);
-  const [reports, setReports] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
   const [stats, setStats] = useState(null);
   const [roleFilter, setRoleFilter] = useState('');
@@ -73,19 +69,15 @@ export function AdminDashboardPage() {
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [statsRes, usersRes, donRes, delRes, repRes, logRes] = await Promise.all([
+      const [statsRes, usersRes, donRes, logRes] = await Promise.all([
         adminService.getDashboardStats(),
         adminService.getUsers({ page: 1, limit: 100, role: roleFilter, search }),
         adminService.getDonations({ page: 1, limit: 50 }),
-        adminService.getDeliveries({ page: 1, limit: 50 }),
-        adminService.getReports({ page: 1, limit: 50 }),
         adminService.getAuditLogs({ page: 1, limit: 30 }),
       ]);
       setStats(statsRes.stats || null);
       setUsers(usersRes.users || []);
       setDonations(donRes.donations || []);
-      setDeliveries(delRes.deliveries || []);
-      setReports(repRes.reports || []);
       setAuditLogs(logRes.logs || []);
     } catch (err) {
       showError(err.message || 'Failed to load admin data from database.');
@@ -93,35 +85,6 @@ export function AdminDashboardPage() {
       setLoading(false);
     }
   }, [roleFilter, search]);
-
-  const handleReviewReport = async (reportId, status, cancelDonation = false) => {
-    try {
-      await adminService.reviewReport(reportId, {
-        status,
-        adminNotes: `Reviewed as ${status} via Admin Panel`,
-        cancelDonation,
-      });
-      showSuccess(`Report marked as ${status}.`);
-      showToast(`Report updated to ${status}.`, 'success');
-      await loadAll();
-    } catch (err) {
-      showError(err.message || 'Failed to review report.');
-    }
-  };
-
-  const handleExportAuditCsv = () => {
-    downloadCsv(
-      'foodcircle-audit-logs.csv',
-      [
-        { label: 'Action', key: 'action' },
-        { label: 'Target Type', key: 'targetType' },
-        { label: 'Target ID', key: 'targetId' },
-        { label: 'Timestamp', value: (r) => new Date(r.createdAt).toISOString() },
-      ],
-      auditLogs
-    );
-    showToast('Audit logs exported to CSV.', 'success');
-  };
 
   useEffect(() => {
     loadAll();
@@ -145,6 +108,7 @@ export function AdminDashboardPage() {
       }
       showSuccess(`${targetUser.role} "${info.displayName}" marked as ${status}.`);
       await loadAll();
+      syncFromDatabase();
     } catch (err) {
       showError(err.message || 'Failed to update verification status.');
     }
@@ -167,6 +131,7 @@ export function AdminDashboardPage() {
       setActionModal(null);
       setBlockReason('');
       await loadAll();
+      syncFromDatabase();
     } catch (err) {
       showError(err.message || 'Action failed.');
     } finally {
@@ -184,8 +149,6 @@ export function AdminDashboardPage() {
   const sidebarItems = [
     { id: 'users', label: 'Manage Accounts', count: manageableUsers.length },
     { id: 'verifications', label: 'Verification Queue', count: stats?.pendingVerifications ?? pendingAccounts.length },
-    { id: 'reports', label: 'Safety Reports', count: reports.filter((r) => r.status === 'OPEN').length },
-    { id: 'deliveries', label: 'Deliveries', count: deliveries.length },
     { id: 'donations', label: 'Network Donations', count: donations.length },
     { id: 'audit', label: 'Audit Trail', count: auditLogs.length },
   ];
@@ -454,73 +417,8 @@ export function AdminDashboardPage() {
         </Card>
       )}
 
-      {section === 'reports' && (
-        <Card title="Safety Reports Moderation" subtitle="Review reported donations and optionally cancel unsafe listings.">
-          {reports.length === 0 ? (
-            <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>No safety reports submitted.</p>
-          ) : (
-            <div className="table-wrap">
-              <table className="editorial-table">
-                <thead>
-                  <tr><th>Reason</th><th>Details</th><th>Status</th><th>Actions</th></tr>
-                </thead>
-                <tbody>
-                  {reports.map((rep) => (
-                    <tr key={rep.id}>
-                      <td><strong>{rep.reason}</strong></td>
-                      <td style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>{rep.details || '—'}</td>
-                      <td><Badge tone={rep.status === 'OPEN' ? 'terracotta' : 'mint'}>{rep.status}</Badge></td>
-                      <td>
-                        {rep.status === 'OPEN' ? (
-                          <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
-                            <Button size="sm" onClick={() => handleReviewReport(rep.id, 'ACTION_TAKEN', true)}>Cancel Batch</Button>
-                            <Button variant="secondary" size="sm" onClick={() => handleReviewReport(rep.id, 'DISMISSED', false)}>Dismiss</Button>
-                          </div>
-                        ) : (
-                          <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Reviewed</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </Card>
-      )}
-
-      {section === 'deliveries' && (
-        <Card title="Delivery Monitoring" subtitle="Live overview of pickup and drop-off statuses.">
-          {deliveries.length === 0 ? (
-            <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>No deliveries recorded yet.</p>
-          ) : (
-            <div className="table-wrap">
-              <table className="editorial-table">
-                <thead>
-                  <tr><th>Pickup</th><th>Destination</th><th>GPS</th><th>Status</th></tr>
-                </thead>
-                <tbody>
-                  {deliveries.map((del) => (
-                    <tr key={del.id}>
-                      <td style={{ fontSize: '0.84rem' }}>{del.pickupAddress}</td>
-                      <td style={{ fontSize: '0.84rem' }}>{del.deliveryAddress}</td>
-                      <td><Badge tone={del.isLocationSharing ? 'forest' : 'neutral'}>{del.isLocationSharing ? 'Live' : 'Off'}</Badge></td>
-                      <td><Badge tone="mint">{del.status}</Badge></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </Card>
-      )}
-
       {section === 'audit' && (
-        <Card
-          title="Immutable Audit Trail"
-          subtitle="Every verification, permanent block, and deletion logged in the database."
-          footer={<Button variant="secondary" size="sm" onClick={handleExportAuditCsv}>Export Audit CSV</Button>}
-        >
+        <Card title="Immutable Audit Trail" subtitle="Every verification, permanent block, and deletion logged in SQLite.">
           <div className="table-wrap">
             <table className="editorial-table">
               <thead>

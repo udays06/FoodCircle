@@ -8,6 +8,8 @@ const { calculateDistanceKm } = require('../../utils/geo');
 const asyncHandler = (fn) => (req, res, next) =>
   Promise.resolve(fn(req, res, next)).catch(next);
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const router = express.Router();
 
 function extractCityOrArea(address) {
@@ -315,7 +317,12 @@ router.get(
       include: {
         donation: {
           include: {
-            donor: { select: { organizationName: true } },
+            donor: { select: { userId: true, organizationName: true } },
+          },
+        },
+        volunteer: {
+          include: {
+            user: { select: { id: true, fullName: true } },
           },
         },
       },
@@ -335,7 +342,11 @@ router.get(
       id: del.id,
       title: del.donation?.title || 'Surplus Food Delivery',
       donorName: del.donation?.donor?.organizationName || 'Verified Donor',
+      donorUserId: del.donation?.donor?.userId || null,
       ngoName: ngoNameById.get(del.ngoId) || 'Partner NGO',
+      volunteerId: del.volunteerId || null,
+      volunteerUserId: del.volunteer?.user?.id || null,
+      volunteerName: del.volunteer?.user?.fullName || null,
       pickupAddress: del.pickupAddress,
       deliveryAddress: del.deliveryAddress,
       pickupLatitude: del.pickupLatitude,
@@ -345,13 +356,79 @@ router.get(
       estimatedArrivalMinutes: del.estimatedArrivalMinutes,
       category: del.donation?.foodCategory || 'General',
       status: del.status,
-      isLocationSharing: del.isLocationSharing,
+      deliveredAt: del.deliveredAt ? new Date(del.deliveredAt).toISOString() : null,
+      isLocationSharing: Boolean(del.isLocationSharing),
+      lastVolunteerLat: del.lastVolunteerLat ?? null,
+      lastVolunteerLng: del.lastVolunteerLng ?? null,
+      lastLocationUpdatedAt: del.lastLocationUpdatedAt
+        ? new Date(del.lastLocationUpdatedAt).toISOString()
+        : null,
       createdAt: del.createdAt,
     }));
 
     return sendSuccess(res, 200, 'Deliveries fetched', {
       count: formatted.length,
       deliveries: formatted,
+    });
+  })
+);
+
+// GET /api/v1/catalog/deliveries/:deliveryId/location — AUTHENTICATED lightweight live GPS polling endpoint
+router.get(
+  '/deliveries/:deliveryId/location',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const { deliveryId } = req.params;
+    if (!UUID_RE.test(deliveryId)) {
+      throw new AppError('Invalid delivery ID format.', 400);
+    }
+
+    const delivery = await prisma.delivery.findUnique({
+      where: { id: deliveryId },
+      select: {
+        id: true,
+        status: true,
+        ngoId: true,
+        volunteerId: true,
+        isLocationSharing: true,
+        lastVolunteerLat: true,
+        lastVolunteerLng: true,
+        lastLocationUpdatedAt: true,
+        donation: { select: { donorId: true } },
+        volunteer: {
+          select: {
+            user: { select: { fullName: true } },
+          },
+        },
+      },
+    });
+
+    if (!delivery) {
+      throw new AppError('Delivery not found.', 404);
+    }
+
+    const isAdmin = req.user.role === 'ADMIN';
+    const isDonor = req.user.role === 'DONOR' && req.user.donorProfile?.id === delivery.donation?.donorId;
+    const isNgo = req.user.role === 'NGO' && req.user.ngoProfile?.id === delivery.ngoId;
+    const isVolunteer =
+      req.user.role === 'VOLUNTEER' &&
+      delivery.volunteerId &&
+      req.user.volunteerProfile?.id === delivery.volunteerId;
+
+    if (!isAdmin && !isDonor && !isNgo && !isVolunteer) {
+      throw new AppError('You are not authorized to view live coordinates for this delivery.', 403);
+    }
+
+    return sendSuccess(res, 200, 'Delivery live location fetched', {
+      deliveryId: delivery.id,
+      status: delivery.status,
+      isLocationSharing: Boolean(delivery.isLocationSharing),
+      latitude: delivery.lastVolunteerLat ?? null,
+      longitude: delivery.lastVolunteerLng ?? null,
+      updatedAt: delivery.lastLocationUpdatedAt
+        ? new Date(delivery.lastLocationUpdatedAt).toISOString()
+        : null,
+      volunteerName: delivery.volunteer?.user?.fullName || null,
     });
   })
 );
@@ -405,8 +482,10 @@ router.get(
         }),
       ]);
 
+    const isPostgres = String(process.env.DATABASE_URL || '').startsWith('postgres');
     return sendSuccess(res, 200, 'Platform overview fetched', {
       connected: true,
+      engine: isPostgres ? 'PostgreSQL (Prisma)' : 'SQLite (Prisma)',
       counts: {
         activeDonations,
         deliveredDonations,

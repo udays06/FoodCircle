@@ -46,6 +46,10 @@ export function getDeliveryRoute(deliveryId) {
   return request(`/deliveries/${deliveryId}/route`);
 }
 
+export function getDeliveryLiveLocation(deliveryId) {
+  return request(`/catalog/deliveries/${encodeURIComponent(deliveryId)}/location`);
+}
+
 export function updateVolunteerLocation(deliveryId, { latitude, longitude, consentGranted }) {
   return request(`/deliveries/${deliveryId}/location`, {
     method: 'POST',

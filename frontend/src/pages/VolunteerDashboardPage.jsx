@@ -7,6 +7,12 @@ import QrScanner from '../components/QrScanner';
 import { useAuth } from '../context/AuthContext';
 import * as deliveryService from '../services/deliveryService';
 
+function formatClockTime(isoOrDate) {
+  const date = isoOrDate ? new Date(isoOrDate) : new Date();
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
 export function VolunteerDashboardPage({ onNavigate }) {
   const { user } = useAuth();
   const isVolunteer = user?.role === 'VOLUNTEER';
@@ -24,6 +30,12 @@ export function VolunteerDashboardPage({ onNavigate }) {
   const [errorMsg, setErrorMsg] = useState('');
   const [ratingSummary, setRatingSummary] = useState(null);
   const watchIdRef = useRef(null);
+  const lastPushAtRef = useRef(0);
+  const isSharingGpsRef = useRef(false);
+
+  useEffect(() => {
+    isSharingGpsRef.current = isSharingGps;
+  }, [isSharingGps]);
 
   const showSuccess = (msg) => {
     setErrorMsg('');
@@ -77,6 +89,35 @@ export function VolunteerDashboardPage({ onNavigate }) {
     }
   }, [loadData, isVolunteer, user?.volunteerProfile?.id]);
 
+  // Hydrate persisted live GPS state when switching deliveries
+  useEffect(() => {
+    if (!selectedDelivery?.id) {
+      if (!isSharingGpsRef.current) setLiveLocation(null);
+      return;
+    }
+    if (
+      !isSharingGpsRef.current &&
+      selectedDelivery.isLocationSharing &&
+      selectedDelivery.lastVolunteerLat != null &&
+      selectedDelivery.lastVolunteerLng != null
+    ) {
+      setLiveLocation({
+        lat: Number(Number(selectedDelivery.lastVolunteerLat).toFixed(6)),
+        lng: Number(Number(selectedDelivery.lastVolunteerLng).toFixed(6)),
+        isSharing: true,
+        updatedAt: formatClockTime(selectedDelivery.lastLocationUpdatedAt),
+        name: user?.fullName || 'Volunteer Live GPS',
+      });
+    }
+  }, [
+    selectedDelivery?.id,
+    selectedDelivery?.isLocationSharing,
+    selectedDelivery?.lastVolunteerLat,
+    selectedDelivery?.lastVolunteerLng,
+    selectedDelivery?.lastLocationUpdatedAt,
+    user?.fullName,
+  ]);
+
   // Fetch route & subscribe to Socket.IO room for the selected delivery
   useEffect(() => {
     if (!selectedDelivery?.id) {
@@ -105,11 +146,13 @@ export function VolunteerDashboardPage({ onNavigate }) {
     });
 
     socket.on('delivery:location_updated', (payload) => {
-      if (!cancelled && payload.deliveryId === selectedDelivery.id) {
+      if (!cancelled && payload.deliveryId === selectedDelivery.id && !isSharingGpsRef.current) {
         setLiveLocation({
-          lat: payload.latitude,
-          lng: payload.longitude,
+          lat: Number(Number(payload.latitude).toFixed(6)),
+          lng: Number(Number(payload.longitude).toFixed(6)),
           isSharing: true,
+          updatedAt: formatClockTime(payload.updatedAt),
+          name: user?.fullName || 'Volunteer Live GPS',
         });
       }
     });
@@ -126,7 +169,43 @@ export function VolunteerDashboardPage({ onNavigate }) {
       socket.emit('delivery:leave', { deliveryId: selectedDelivery.id });
       socket.disconnect();
     };
-  }, [selectedDelivery?.id]);
+  }, [selectedDelivery?.id, user?.fullName]);
+
+  // 4-second authenticated HTTP polling fallback (keeps map synced if WebSockets drop)
+  useEffect(() => {
+    const isActive =
+      selectedDelivery &&
+      ['VOLUNTEER_ASSIGNED', 'PICKUP_CONFIRMED', 'IN_TRANSIT'].includes(selectedDelivery.status);
+    if (!isActive || isSharingGps) return () => {};
+
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const loc = await deliveryService.getDeliveryLiveLocation(selectedDelivery.id);
+        if (cancelled || !loc) return;
+        if (loc.isLocationSharing && loc.latitude != null && loc.longitude != null) {
+          setLiveLocation({
+            lat: Number(Number(loc.latitude).toFixed(6)),
+            lng: Number(Number(loc.longitude).toFixed(6)),
+            isSharing: true,
+            updatedAt: formatClockTime(loc.updatedAt),
+            name: loc.volunteerName || user?.fullName || 'Volunteer Live GPS',
+          });
+        } else if (!isSharingGps) {
+          setLiveLocation(null);
+        }
+      } catch {
+        // Silent retry on next poll interval
+      }
+    };
+
+    poll();
+    const timer = setInterval(poll, 4000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [selectedDelivery?.id, selectedDelivery?.status, isSharingGps, user?.fullName]);
 
   // Cleanup geolocation watch on unmount
   useEffect(() => {
@@ -161,16 +240,32 @@ export function VolunteerDashboardPage({ onNavigate }) {
 
     watchIdRef.current = navigator.geolocation.watchPosition(
       async (pos) => {
-        const latitude = pos.coords.latitude;
-        const longitude = pos.coords.longitude;
+        const latitude = Number(pos.coords.latitude.toFixed(6));
+        const longitude = Number(pos.coords.longitude.toFixed(6));
+        const accuracy = typeof pos.coords.accuracy === 'number' ? pos.coords.accuracy : null;
+        const updatedAt = formatClockTime(pos.timestamp || Date.now());
+
+        setIsSharingGps(true);
+        setLiveLocation({
+          lat: latitude,
+          lng: longitude,
+          accuracy,
+          updatedAt,
+          name: user?.fullName || 'Volunteer Live GPS',
+          isSharing: true,
+        });
+
+        // Throttle DB/Socket broadcasts to at most once every 3 seconds
+        const now = Date.now();
+        if (now - lastPushAtRef.current < 3000) return;
+        lastPushAtRef.current = now;
+
         try {
           await deliveryService.updateVolunteerLocation(selectedDelivery.id, {
             latitude,
             longitude,
             consentGranted: true,
           });
-          setIsSharingGps(true);
-          setLiveLocation({ lat: latitude, lng: longitude, isSharing: true });
         } catch (err) {
           showError(err.message || 'Failed to sync GPS coordinates.');
         }
@@ -178,7 +273,7 @@ export function VolunteerDashboardPage({ onNavigate }) {
       (err) => {
         showError(`GPS unavailable: ${err.message}`);
       },
-      { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
+      { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 }
     );
   };
 
@@ -367,6 +462,7 @@ export function VolunteerDashboardPage({ onNavigate }) {
               badge={<Badge tone="forest">{selectedDelivery.status}</Badge>}
             >
               <DeliveryMap
+                key={selectedDelivery.id}
                 pickup={{
                   lat: selectedDelivery.pickupLatitude,
                   lng: selectedDelivery.pickupLongitude,
@@ -381,7 +477,7 @@ export function VolunteerDashboardPage({ onNavigate }) {
                 }}
                 volunteerLocation={liveLocation}
                 route={route}
-                height="340px"
+                height="380px"
               />
 
               <div className="info-strip" style={{ marginTop: '1rem', display: 'grid', gap: '0.65rem' }}>

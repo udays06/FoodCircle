@@ -1,24 +1,39 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
+import { useI18n } from '../context/I18nContext';
 import { buildPath } from '../utils/router';
 import { Button } from './ui';
+import {
+  HomeIcon,
+  BoxIcon,
+  LeafIcon,
+  HeartIcon,
+  TruckIcon,
+  TrophyIcon,
+  BellIcon,
+  ShieldIcon,
+  SettingsIcon,
+  SunIcon,
+  MoonIcon,
+} from './ui/Icons';
 import Logo from './Logo';
 
 const ALL_NAV_ITEMS = [
-  { id: 'landing', label: 'Home', icon: '🏠', desc: 'Overview & live rescue stats', roles: null },
-  { id: 'listings', label: 'Surplus Catalog', icon: '📦', desc: 'Browse active food batches', roles: null },
-  { id: 'donor-dashboard', label: 'Donor Hub', icon: '🍲', desc: 'Publish surplus & manage claims', roles: ['DONOR', 'ADMIN'] },
-  { id: 'ngo-dashboard', label: 'NGO Portal', icon: '🤝', desc: 'Matched allocations & requests', roles: ['NGO', 'ADMIN'] },
-  { id: 'volunteer-dashboard', label: 'Volunteer Dispatch', icon: '🛵', desc: 'Accept tasks, GPS & QR handoff', roles: ['VOLUNTEER', 'ADMIN'] },
-  { id: 'leaderboard', label: 'Leaderboard', icon: '🏆', desc: 'Top surplus food donors', roles: null },
-  { id: 'notifications', label: 'Notifications', icon: '🔔', desc: 'Real-time alerts & preferences', roles: ['DONOR', 'NGO', 'VOLUNTEER', 'ADMIN'] },
-  { id: 'admin-dashboard', label: 'Admin Panel', icon: '🛡️', desc: 'Verifications & audit trail', roles: ['ADMIN'] },
+  { id: 'landing', labelKey: 'navHome', Icon: HomeIcon, desc: 'Overview & live rescue stats', roles: null },
+  { id: 'listings', labelKey: 'navCatalog', Icon: BoxIcon, desc: 'Marketplace, filters & map view', roles: null },
+  { id: 'donor-dashboard', labelKey: 'navDonor', Icon: LeafIcon, desc: 'Publish surplus & manage claims', roles: ['DONOR', 'ADMIN'] },
+  { id: 'ngo-dashboard', labelKey: 'navNgo', Icon: HeartIcon, desc: 'Matched allocations & requests', roles: ['NGO', 'ADMIN'] },
+  { id: 'volunteer-dashboard', labelKey: 'navVolunteer', Icon: TruckIcon, desc: 'Tasks, live GPS & QR scan', roles: ['VOLUNTEER', 'ADMIN'] },
+  { id: 'leaderboard', labelKey: 'navLeaderboard', Icon: TrophyIcon, desc: 'Top surplus food donors', roles: null },
+  { id: 'notifications', labelKey: 'navNotifications', Icon: BellIcon, desc: 'Real-time alerts & updates', roles: ['DONOR', 'NGO', 'VOLUNTEER', 'ADMIN'] },
+  { id: 'admin-dashboard', labelKey: 'navAdmin', Icon: ShieldIcon, desc: 'Verifications, reports & audits', roles: ['ADMIN'] },
 ];
 
 export function Header({ currentPage, onNavigate, unreadCount = 0 }) {
   const { theme, toggleTheme } = useTheme();
   const { user, logout } = useAuth();
+  const { lang, setLang, t, languages } = useI18n();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef(null);
 
@@ -61,7 +76,7 @@ export function Header({ currentPage, onNavigate, unreadCount = 0 }) {
   };
 
   return (
-    <header className="site-header">
+    <header className="site-header fc-sticky-header">
       <div className="site-header-inner">
         <a
           href={buildPath('landing')}
@@ -72,26 +87,42 @@ export function Header({ currentPage, onNavigate, unreadCount = 0 }) {
           <Logo size={38} />
           <span className="brand-text-block">
             <span className="brand-name">FoodCircle</span>
-            <span className="brand-sub">Food Rescue Network</span>
+            <span className="brand-sub">{t('brandSub')}</span>
           </span>
         </a>
 
         <div className="header-actions">
           {activeItem && activeItem.id !== 'landing' && (
             <span className="fc-current-page-pill" title="Current section">
-              {activeItem.icon} {activeItem.label}
+              <activeItem.Icon size={14} /> {t(activeItem.labelKey)}
             </span>
           )}
+
+          {/* Multilingual Selector (EN / KN / TE) */}
+          <div className="fc-lang-switch" role="group" aria-label="Language switcher">
+            {languages.map((item) => (
+              <button
+                key={item.code}
+                type="button"
+                className={`fc-lang-btn ${lang === item.code ? 'is-active' : ''}`}
+                onClick={() => setLang(item.code)}
+                title={item.label}
+                aria-pressed={lang === item.code}
+              >
+                {item.short}
+              </button>
+            ))}
+          </div>
 
           {user && (
             <a
               href={buildPath('notifications')}
               className="fc-notif-bell"
               onClick={(e) => handleLinkClick(e, 'notifications')}
-              aria-label={`Notifications (${unreadCount} unread)`}
-              title="Notifications"
+              aria-label={`${t('navNotifications')} (${unreadCount})`}
+              title={t('navNotifications')}
             >
-              <span aria-hidden="true">🔔</span>
+              <BellIcon size={16} />
               {unreadCount > 0 && (
                 <span className="fc-notif-badge">
                   {unreadCount > 99 ? '99+' : unreadCount}
@@ -100,45 +131,38 @@ export function Header({ currentPage, onNavigate, unreadCount = 0 }) {
             </a>
           )}
 
-          <Button
-            variant="ghost"
-            size="sm"
+          <button
+            type="button"
+            className="fc-notif-bell"
             onClick={toggleTheme}
             aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
+            title={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
           >
-            {theme === 'light' ? 'Dark' : 'Light'}
-          </Button>
+            {theme === 'light' ? <MoonIcon size={16} /> : <SunIcon size={16} />}
+          </button>
 
           {user ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
               <a
                 href={buildPath('settings')}
                 onClick={(e) => handleLinkClick(e, 'settings')}
                 className="fc-account-pill"
               >
                 <span className="fc-account-dot" />
-                <span>{user.organizationName || user.fullName || 'My Account'}</span>
+                <span>{user.organizationName || user.fullName || 'Account'}</span>
                 <span className="fc-account-role">({user.role})</span>
               </a>
-
               <Button variant="ghost" size="sm" onClick={handleSignOut}>
-                Sign Out
+                {t('signOut')}
               </Button>
             </div>
           ) : (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => onNavigate('login')}
-              >
-                Sign In
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+              <Button variant="secondary" size="sm" onClick={() => onNavigate('login')}>
+                {t('signIn')}
               </Button>
-              <Button
-                size="sm"
-                onClick={() => onNavigate('signup')}
-              >
-                Register
+              <Button size="sm" onClick={() => onNavigate('signup')}>
+                {t('register')}
               </Button>
             </div>
           )}
@@ -161,11 +185,7 @@ export function Header({ currentPage, onNavigate, unreadCount = 0 }) {
             </button>
 
             {menuOpen && (
-              <nav
-                className="fc-menu-dropdown"
-                role="menu"
-                aria-label="Main navigation menu"
-              >
+              <nav className="fc-menu-dropdown" role="menu" aria-label="Main navigation menu">
                 <div className="fc-menu-header">Navigation</div>
                 {visibleNavItems.map((item) => {
                   const isActive = currentPage === item.id;
@@ -177,9 +197,9 @@ export function Header({ currentPage, onNavigate, unreadCount = 0 }) {
                       className={`fc-menu-item ${isActive ? 'is-active' : ''}`}
                       onClick={(e) => handleLinkClick(e, item.id)}
                     >
-                      <span className="fc-menu-icon">{item.icon}</span>
+                      <span className="fc-menu-icon"><item.Icon size={17} /></span>
                       <span className="fc-menu-text">
-                        <span className="fc-menu-label">{item.label}</span>
+                        <span className="fc-menu-label">{t(item.labelKey)}</span>
                         <span className="fc-menu-desc">{item.desc}</span>
                       </span>
                       {item.id === 'notifications' && unreadCount > 0 && (
@@ -199,9 +219,9 @@ export function Header({ currentPage, onNavigate, unreadCount = 0 }) {
                   className={`fc-menu-item ${currentPage === 'settings' ? 'is-active' : ''}`}
                   onClick={(e) => handleLinkClick(e, 'settings')}
                 >
-                  <span className="fc-menu-icon">⚙️</span>
+                  <span className="fc-menu-icon"><SettingsIcon size={17} /></span>
                   <span className="fc-menu-text">
-                    <span className="fc-menu-label">Profile &amp; Settings</span>
+                    <span className="fc-menu-label">{t('navSettings')}</span>
                     <span className="fc-menu-desc">Account, theme &amp; alerts</span>
                   </span>
                 </a>

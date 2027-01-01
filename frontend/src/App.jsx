@@ -3,6 +3,7 @@ import { io } from 'socket.io-client';
 import { ThemeProvider } from './context/ThemeContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
+import { I18nProvider } from './context/I18nContext';
 import ErrorBoundary from './components/ErrorBoundary';
 import * as notificationService from './services/notificationService';
 import { parseLocation, buildPath } from './utils/router';
@@ -234,13 +235,15 @@ function AppContent() {
 export function App() {
   return (
     <ErrorBoundary>
-      <ThemeProvider>
-        <ToastProvider>
-          <AuthProvider>
-            <AppContent />
-          </AuthProvider>
-        </ToastProvider>
-      </ThemeProvider>
+      <I18nProvider>
+        <ThemeProvider>
+          <ToastProvider>
+            <AuthProvider>
+              <AppContent />
+            </AuthProvider>
+          </ToastProvider>
+        </ThemeProvider>
+      </I18nProvider>
     </ErrorBoundary>
   );
 }

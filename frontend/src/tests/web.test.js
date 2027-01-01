@@ -5,8 +5,10 @@ import { parseLocation, buildPath } from '../utils/router.js';
 import { calculateFoodImpact } from '../utils/impactCalculator.js';
 import { suggestFoodCategory } from '../utils/foodCategorySuggest.js';
 import { buildCsv } from '../utils/csvExport.js';
+import { translate, LANGUAGES } from '../i18n/translations.js';
+import { getDonationMedia } from '../utils/categoryMedia.js';
 
-test('Frontend Utility, Routing, Security & Impact Suite', async (t) => {
+test('Frontend Utility, Routing, i18n, Media & Security Suite', async (t) => {
   await t.test('1. Escapes HTML special characters to prevent DOM XSS in map popups', () => {
     const payload = `<img src=x onerror="alert('xss')"> & 'test'`;
     const safe = escapeHtml(payload);
@@ -79,5 +81,27 @@ test('Frontend Utility, Routing, Security & Impact Suite', async (t) => {
     );
     assert.ok(csv.includes("'=SUM(A1:A5)"));
     assert.ok(csv.includes('Normal Batch'));
+  });
+
+  await t.test('8. Supports English, Kannada, and Telugu translations with fallback', () => {
+    assert.deepEqual(LANGUAGES.map((l) => l.code), ['en', 'kn', 'te']);
+    assert.equal(translate('en', 'ctaDonate'), 'Donate Food');
+    assert.notEqual(translate('kn', 'ctaDonate'), 'Donate Food');
+    assert.notEqual(translate('te', 'ctaDonate'), 'Donate Food');
+    assert.equal(translate('kn', 'non_existent_key'), 'non_existent_key');
+  });
+
+  await t.test('9. Prioritizes donor photo and transparently labels illustrative fallback media', () => {
+    const uploaded = getDonationMedia({ imageUrl: 'https://cdn.example.com/meal.jpg', category: 'Cooked Meals' });
+    assert.equal(uploaded.isIllustrative, false);
+    assert.equal(uploaded.src, 'https://cdn.example.com/meal.jpg');
+
+    const produce = getDonationMedia({ category: 'Fresh Produce' });
+    assert.equal(produce.isIllustrative, true);
+    assert.equal(produce.src, '/images/cat-produce-bakery.jpg');
+
+    const cooked = getDonationMedia({ category: 'Cooked Meals' });
+    assert.equal(cooked.isIllustrative, true);
+    assert.equal(cooked.src, '/images/cat-cooked-meals.jpg');
   });
 });

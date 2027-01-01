@@ -1,15 +1,22 @@
 import React, { useState, useEffect } from 'react';
-import { PageContainer, Card, Badge, Button, Input, Modal } from '../components/ui';
+import { PageContainer, Card, Badge, Button, Input, Modal, SkeletonCard } from '../components/ui';
+import { HeartIcon } from '../components/ui/Icons';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
+import { getDonationMedia } from '../utils/categoryMedia';
+import { getFavouriteIds, toggleFavouriteId } from '../utils/favourites';
+import { calculateFoodImpact } from '../utils/impactCalculator';
 import * as catalogService from '../services/catalogService';
 import * as donationService from '../services/donationService';
 
 export function DonationDetailsPage({ donationId, onNavigate }) {
   const { user } = useAuth();
+  const { showToast } = useToast();
   const [donation, setDonation] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
+  const [favourites, setFavourites] = useState(() => getFavouriteIds());
 
   // Request allocation state (for NGOs)
   const [requestNotes, setRequestNotes] = useState('');
@@ -64,9 +71,11 @@ export function DonationDetailsPage({ donationId, onNavigate }) {
         notes: requestNotes.trim() || undefined,
       });
       setFeedback('Allocation request submitted to the donor.');
+      showToast('Allocation request submitted.', 'success');
       setRequestNotes('');
     } catch (err) {
       setError(err.message || 'Unable to submit allocation request.');
+      showToast(err.message || 'Request failed.', 'error');
     } finally {
       setRequesting(false);
     }
@@ -86,8 +95,10 @@ export function DonationDetailsPage({ donationId, onNavigate }) {
       setReportReason('');
       setReportDetails('');
       setFeedback('Safety report submitted for administrator review.');
+      showToast('Safety report submitted.', 'success');
     } catch (err) {
       setError(err.message || 'Unable to submit report.');
+      showToast(err.message || 'Unable to submit report.', 'error');
     } finally {
       setReporting(false);
     }
@@ -96,9 +107,10 @@ export function DonationDetailsPage({ donationId, onNavigate }) {
   if (loading) {
     return (
       <PageContainer eyebrow="Batch Details" title="Loading donation...">
-        <Card>
-          <p style={{ color: 'var(--text-secondary)' }}>Fetching live batch information.</p>
-        </Card>
+        <div className="grid-2">
+          <SkeletonCard lines={5} />
+          <SkeletonCard lines={4} />
+        </div>
       </PageContainer>
     );
   }
@@ -111,13 +123,16 @@ export function DonationDetailsPage({ donationId, onNavigate }) {
             {error || 'This surplus food batch may have been removed or the link is invalid.'}
           </p>
           <Button variant="secondary" onClick={() => onNavigate('listings')}>
-            ← Back to Catalog
+            ← Back to Marketplace
           </Button>
         </Card>
       </PageContainer>
     );
   }
 
+  const media = getDonationMedia(donation);
+  const est = calculateFoodImpact(donation.quantity, donation.unit);
+  const isSaved = favourites.includes(donation.id);
   const canRequest = user?.role === 'NGO' && ['AVAILABLE', 'REQUESTED'].includes(donation.status);
   const canReport = Boolean(user && ['DONOR', 'NGO', 'VOLUNTEER'].includes(user.role));
 
@@ -128,11 +143,18 @@ export function DonationDetailsPage({ donationId, onNavigate }) {
       subtitle={`Published by ${donation.donorName} • ${donation.pickupArea}`}
       actions={
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <Button variant="secondary" onClick={() => onNavigate('listings')}>
-            ← Back to Catalog
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setFavourites((prev) => toggleFavouriteId(donation.id, prev))}
+          >
+            <HeartIcon size={14} filled={isSaved} /> {isSaved ? 'Saved' : 'Save'}
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => onNavigate('listings')}>
+            ← Back to Marketplace
           </Button>
           {canReport && (
-            <Button variant="ghost" onClick={() => setReportOpen(true)}>
+            <Button variant="ghost" size="sm" onClick={() => setReportOpen(true)}>
               Report Safety Issue
             </Button>
           )}
@@ -141,12 +163,12 @@ export function DonationDetailsPage({ donationId, onNavigate }) {
     >
       {error && (
         <div className="fc-alert fc-alert-error" style={{ marginBottom: '1rem' }}>
-          ⚠ {error}
+          <span>{error}</span>
         </div>
       )}
       {feedback && (
         <div className="fc-alert fc-alert-success" style={{ marginBottom: '1rem' }}>
-          ✓ {feedback}
+          <span>✓ {feedback}</span>
         </div>
       )}
 
@@ -160,25 +182,22 @@ export function DonationDetailsPage({ donationId, onNavigate }) {
               </Badge>
             }
           >
-            {donation.imageUrl && (
-              <div style={{ marginBottom: '1rem' }}>
-                <img
-                  src={donation.imageUrl}
-                  alt={donation.title}
-                  loading="lazy"
-                  decoding="async"
-                  style={{ width: '100%', maxHeight: '260px', objectFit: 'cover', borderRadius: 'var(--radius-sm)' }}
-                />
-                <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>
-                  Reference image only — images do not certify food safety.
-                </div>
-              </div>
-            )}
+            <div className="fc-media-frame" style={{ marginTop: 0 }}>
+              <img
+                src={media.src}
+                alt={donation.title}
+                loading="lazy"
+                decoding="async"
+                className="fc-media-img"
+                style={{ height: '240px' }}
+              />
+              <span className="fc-media-tag">{media.label}</span>
+            </div>
 
-            <div style={{ display: 'grid', gap: '0.65rem', fontSize: '0.92rem' }}>
+            <div style={{ display: 'grid', gap: '0.6rem', fontSize: '0.92rem' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.4rem' }}>
                 <span style={{ color: 'var(--text-secondary)' }}>Quantity:</span>
-                <strong>{donation.quantity} {donation.unit}</strong>
+                <strong>{donation.quantity} {donation.unit} (~{est.estimatedMeals} meals est.)</strong>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.4rem' }}>
                 <span style={{ color: 'var(--text-secondary)' }}>Dietary Info:</span>
@@ -186,16 +205,16 @@ export function DonationDetailsPage({ donationId, onNavigate }) {
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.4rem' }}>
                 <span style={{ color: 'var(--text-secondary)' }}>Prepared At:</span>
-                <strong>{new Date(donation.preparedAt).toLocaleString()}</strong>
+                <strong>{donation.preparedAt ? new Date(donation.preparedAt).toLocaleString() : '—'}</strong>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.4rem' }}>
                 <span style={{ color: 'var(--text-secondary)' }}>Expires:</span>
                 <span style={{ color: donation.urgency === 'CRITICAL' ? 'var(--color-saffron)' : 'inherit', fontWeight: 600 }}>
-                  {new Date(donation.expiresAt).toLocaleString()} ({donation.hoursRemaining}h left)
+                  {donation.expiresAt ? new Date(donation.expiresAt).toLocaleString() : '—'} ({donation.hoursRemaining}h left)
                 </span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: 'var(--text-secondary)' }}>Pickup Area:</span>
+                <span style={{ color: 'var(--text-secondary)' }}>Approx. Pickup Area:</span>
                 <strong>{donation.pickupArea}</strong>
               </div>
             </div>
@@ -268,6 +287,19 @@ export function DonationDetailsPage({ donationId, onNavigate }) {
             </Card>
           )}
 
+          <Card title="Estimated Environmental Impact" badge={<Badge tone="terracotta">Estimate</Badge>}>
+            <div className="fc-impact-grid" style={{ marginTop: 0 }}>
+              <div className="fc-impact-tile">
+                <div className="fc-impact-value">{est.estimatedKg} kg</div>
+                <div className="fc-impact-label">Est. weight saved</div>
+              </div>
+              <div className="fc-impact-tile">
+                <div className="fc-impact-value">{est.estimatedCo2Kg} kg</div>
+                <div className="fc-impact-label">Est. CO₂e avoided</div>
+              </div>
+            </div>
+          </Card>
+
           <Card title="Safety Notices &amp; Disclaimers">
             {donation.safetyWarnings?.length > 0 ? (
               <ul style={{ paddingLeft: '1.1rem', display: 'grid', gap: '0.45rem', fontSize: '0.86rem', color: 'var(--text-secondary)' }}>
@@ -277,22 +309,9 @@ export function DonationDetailsPage({ donationId, onNavigate }) {
               </ul>
             ) : (
               <p style={{ fontSize: '0.86rem', color: 'var(--text-secondary)' }}>
-                Food safety details are donor-reported. Perform physical inspection at handover.
+                Food safety details are donor-reported. Images do not certify food safety. Always perform physical inspection at handover.
               </p>
             )}
-          </Card>
-
-          <Card title="Two-Step QR Handover">
-            <div style={{ display: 'grid', gap: '0.6rem', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-              <div className="info-strip">
-                <strong>1. Pickup Verification</strong>
-                <div>Donor shares a single-use pickup QR code with the assigned volunteer.</div>
-              </div>
-              <div className="info-strip">
-                <strong>2. Delivery Verification</strong>
-                <div>NGO shares a single-use delivery QR code upon arrival and inspection.</div>
-              </div>
-            </div>
           </Card>
         </div>
       </div>

@@ -12,7 +12,7 @@ import * as deliveryService from '../services/deliveryService';
 import * as matchingService from '../services/matchingService';
 
 export function NgoDashboardPage({ onNavigate }) {
-  const { user } = useAuth();
+  const { user, updateProfile } = useAuth();
   const { showToast } = useToast();
   const isNgo = user?.role === 'NGO';
   const [section, setSection] = useState('recommended');
@@ -25,6 +25,15 @@ export function NgoDashboardPage({ onNavigate }) {
   const [errorMsg, setErrorMsg] = useState('');
   const [ratingDrafts, setRatingDrafts] = useState({});
   const [ratedIds, setRatedIds] = useState({});
+  const [reqForm, setReqForm] = useState({
+    capacity: String(user?.ngoProfile?.capacity ?? ''),
+    requiredQuantity: String(user?.ngoProfile?.requiredQuantity ?? ''),
+    currentRequirements: user?.ngoProfile?.currentRequirements || '',
+    preferredCategories: Array.isArray(user?.ngoProfile?.preferredCategories)
+      ? user.ngoProfile.preferredCategories.join(', ')
+      : '',
+  });
+  const [savingReq, setSavingReq] = useState(false);
 
   const showSuccess = (msg) => {
     setErrorMsg('');
@@ -176,9 +185,33 @@ export function NgoDashboardPage({ onNavigate }) {
   const acceptedRequests = dashboard?.acceptedDonations || [];
   const pendingRequests = dashboard?.pendingRequests || [];
 
+  const handleSaveRequirements = async (e) => {
+    e.preventDefault();
+    setSavingReq(true);
+    try {
+      const cats = reqForm.preferredCategories
+        .split(',')
+        .map((c) => c.trim())
+        .filter(Boolean);
+      await updateProfile({
+        capacity: reqForm.capacity ? Number(reqForm.capacity) : null,
+        requiredQuantity: reqForm.requiredQuantity ? Number(reqForm.requiredQuantity) : null,
+        currentRequirements: reqForm.currentRequirements.trim() || null,
+        preferredCategories: cats,
+      });
+      showSuccess('Capacity & food requirements saved. Matching scores updated.');
+      await loadData();
+    } catch (err) {
+      showError(err.message || 'Unable to update requirements.');
+    } finally {
+      setSavingReq(false);
+    }
+  };
+
   const sidebarItems = [
     { id: 'recommended', label: 'Matched Batches', count: recommendations.length },
     { id: 'browse', label: 'Browse All', count: browseItems.length },
+    { id: 'requirements', label: 'Capacity & Needs', count: null },
     { id: 'requests', label: 'My Requests', count: pendingRequests.length + acceptedRequests.length },
     { id: 'deliveries', label: 'Deliveries & QR', count: deliveries.length },
   ];
@@ -295,6 +328,53 @@ export function NgoDashboardPage({ onNavigate }) {
             ))
           )}
         </div>
+      ) : section === 'requirements' ? (
+        <Card
+          title="Capacity &amp; Food Requirements"
+          subtitle="Keep these accurate so weighted donor–NGO matching recommends the best-fit batches for your kitchen."
+        >
+          <form onSubmit={handleSaveRequirements} className="form-stack">
+            <div className="form-grid-2">
+              <Input
+                id="ngo-capacity"
+                type="number"
+                min={1}
+                label="Daily Storage Capacity (units)"
+                value={reqForm.capacity}
+                onChange={(e) => setReqForm({ ...reqForm, capacity: e.target.value })}
+                placeholder="e.g. 250"
+              />
+              <Input
+                id="ngo-req-qty"
+                type="number"
+                min={1}
+                label="Current Needed Quantity"
+                value={reqForm.requiredQuantity}
+                onChange={(e) => setReqForm({ ...reqForm, requiredQuantity: e.target.value })}
+                placeholder="e.g. 80"
+              />
+            </div>
+            <Input
+              id="ngo-pref-cats"
+              label="Preferred Categories (comma-separated)"
+              value={reqForm.preferredCategories}
+              onChange={(e) => setReqForm({ ...reqForm, preferredCategories: e.target.value })}
+              placeholder="Cooked Meals, Bakery & Bread, Fresh Produce"
+            />
+            <Input
+              id="ngo-current-req"
+              label="Current Requirements Notes"
+              value={reqForm.currentRequirements}
+              onChange={(e) => setReqForm({ ...reqForm, currentRequirements: e.target.value })}
+              placeholder="e.g. Pure Veg cooked lunches needed before 2 PM"
+            />
+            <div>
+              <Button type="submit" disabled={savingReq}>
+                {savingReq ? 'Saving...' : 'Save Requirements & Refresh Matches'}
+              </Button>
+            </div>
+          </form>
+        </Card>
       ) : section === 'requests' ? (
         <Card title="My Allocation Requests">
           {acceptedRequests.length === 0 && pendingRequests.length === 0 ? (

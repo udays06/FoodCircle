@@ -1,19 +1,27 @@
 import React, { useState, useEffect } from 'react';
 import { PageContainer, Card, Badge, Button, SkeletonCard } from '../components/ui';
+import {
+  UploadIcon,
+  ShieldIcon,
+  MapPinIcon,
+  QrIcon,
+  CheckCircleIcon,
+  ClockIcon,
+  UsersIcon,
+  LeafIcon,
+  MailIcon,
+  TruckIcon,
+} from '../components/ui/Icons';
 import ImpactCalculator from '../components/ImpactCalculator';
 import { useAuth } from '../context/AuthContext';
+import { useI18n } from '../context/I18nContext';
+import { getDonationMedia } from '../utils/categoryMedia';
+import { calculateFoodImpact } from '../utils/impactCalculator';
 import * as catalogService from '../services/catalogService';
-
-function getPrimaryAction(user) {
-  if (!user) return { page: 'signup', label: 'Join FoodCircle' };
-  if (user.role === 'DONOR') return { page: 'donor-dashboard', label: 'Open Donor Hub' };
-  if (user.role === 'NGO') return { page: 'ngo-dashboard', label: 'Open NGO Portal' };
-  if (user.role === 'VOLUNTEER') return { page: 'volunteer-dashboard', label: 'Open Dispatch' };
-  return { page: 'admin-dashboard', label: 'Open Admin Panel' };
-}
 
 export function LandingPage({ onNavigate }) {
   const { user } = useAuth();
+  const { t } = useI18n();
   const [donations, setDonations] = useState([]);
   const [ngos, setNgos] = useState([]);
   const [topDonors, setTopDonors] = useState([]);
@@ -55,7 +63,16 @@ export function LandingPage({ onNavigate }) {
     };
   }, []);
 
-  const primaryAction = getPrimaryAction(user);
+  const handleDonateClick = () => {
+    if (user?.role === 'DONOR') onNavigate('donor-dashboard');
+    else onNavigate('signup');
+  };
+
+  const handleFindFoodClick = () => {
+    if (user?.role === 'NGO') onNavigate('ngo-dashboard');
+    else onNavigate('listings');
+  };
+
   const featured = donations[0] || null;
   const categories = ['ALL', ...Array.from(new Set(donations.map((d) => d.category)))];
   const filteredDonations = donations.filter(
@@ -64,158 +81,135 @@ export function LandingPage({ onNavigate }) {
 
   return (
     <PageContainer>
-      {/* Hero Section */}
-      <section className="hero-banner-accent hero-dot-grid">
-        <div className="hero-split-grid">
+      {/* Editorial Hero with Authentic Photography */}
+      <section className="hero-banner-accent" style={{ marginBottom: '2rem' }}>
+        <div className="fc-hero-shell">
           <div>
-            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center', marginBottom: '0.5rem' }}>
-              <Badge tone="forest">FoodCircle Platform</Badge>
-              <Badge tone="mint">Verified NGO Network</Badge>
-              <Badge tone="terracotta">QR-Verified Handoffs</Badge>
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center', marginBottom: '0.85rem' }}>
+              <Badge tone="forest">{t('heroBadge')}</Badge>
+              <Badge tone="mint">QR-Verified Handoffs</Badge>
             </div>
 
-            <h1 className="hero-title-lead" style={{ fontSize: '2.6rem', margin: '0.5rem 0 0.85rem' }}>
-              Connecting surplus food with <span className="hero-title-highlight">those who need it</span>.
+            <h1 className="hero-title-lead" style={{ fontSize: 'clamp(2.1rem, 4vw, 3.1rem)', lineHeight: 1.12, margin: '0.25rem 0 1rem' }}>
+              {t('heroTitle')}{' '}
+              <span className="hero-title-highlight">{t('heroTitleHighlight')}</span>.
             </h1>
 
-            <p className="hero-lead" style={{ fontSize: '1.02rem', maxWidth: '54ch', marginBottom: '1.25rem' }}>
-              A real-time coordination network uniting kitchens, verified NGOs, and volunteers with explainable matching, explicit GPS consent, and single-use QR handover verification.
+            <p className="hero-lead" style={{ fontSize: '1.02rem', maxWidth: '54ch', marginBottom: '1.5rem' }}>
+              {t('heroSubtitle')}
             </p>
 
             <div className="hero-cta-pills">
-              <Button size="lg" className="btn-pill" onClick={() => onNavigate(primaryAction.page)}>
-                {primaryAction.label}
+              <Button size="lg" className="btn-pill" onClick={handleDonateClick}>
+                {t('ctaDonate')}
               </Button>
-              <Button variant="secondary" size="lg" className="btn-pill" onClick={() => onNavigate('listings')}>
-                Browse Live Surplus
+              <Button variant="secondary" size="lg" className="btn-pill" onClick={handleFindFoodClick}>
+                {t('ctaFindFood')}
               </Button>
               <Button variant="ghost" size="lg" className="btn-pill" onClick={() => onNavigate('leaderboard')}>
-                Donor Leaderboard
+                {t('ctaLeaderboard')}
               </Button>
             </div>
           </div>
 
-          {/* Live Featured Batch */}
-          {loading ? (
-            <Card title="Live Rescue Feed" subtitle="Loading active donations...">
-              <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
-                Fetching real-time surplus availability from the database.
-              </p>
-            </Card>
-          ) : featured ? (
-            <Card
-              title={featured.title}
-              subtitle={featured.donorName}
-              badge={
-                <Badge tone={featured.urgency === 'CRITICAL' ? 'terracotta' : 'mint'}>
-                  {featured.hoursRemaining}h left
-                </Badge>
-              }
-              footer={
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: '0.5rem' }}>
-                  <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-                    {featured.pickupArea}
-                  </span>
-                  <Button variant="secondary" size="sm" onClick={() => onNavigate('details', featured.id)}>
-                    View Details →
-                  </Button>
+          <div className="fc-hero-visual">
+            <img
+              src="/images/hero-food-rescue.jpg"
+              alt="Community kitchen volunteers packing fresh surplus meals into sealed food-grade containers"
+              className="fc-hero-photo"
+            />
+            {featured && (
+              <div className="fc-hero-caption">
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    Live: {featured.title}
+                  </div>
+                  <div style={{ fontSize: '0.76rem', opacity: 0.88 }}>
+                    {featured.quantity} {featured.unit} • {featured.pickupArea}
+                  </div>
                 </div>
-              }
-            >
-              <div style={{ display: 'grid', gap: '0.5rem', fontSize: '0.88rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
-                  <span style={{ color: 'var(--text-secondary)' }}>Quantity:</span>
-                  <strong>{featured.quantity} {featured.unit}</strong>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
-                  <span style={{ color: 'var(--text-secondary)' }}>Dietary:</span>
-                  <strong>{featured.dietary}</strong>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
-                  <span style={{ color: 'var(--text-secondary)' }}>Storage:</span>
-                  <span style={{ color: 'var(--color-forest)', fontWeight: 600, textAlign: 'right' }}>
-                    {featured.storageRequirements || 'See batch details'}
-                  </span>
-                </div>
+                <Button size="sm" variant="secondary" onClick={() => onNavigate('details', featured.id)}>
+                  View →
+                </Button>
               </div>
-            </Card>
-          ) : (
-            <Card title="No Active Batches Right Now" subtitle="Live database status">
-              <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', marginBottom: '1rem' }}>
-                There are currently no unclaimed surplus batches waiting for pickup.
-              </p>
-              <Button variant="secondary" size="sm" onClick={() => onNavigate(user ? 'donor-dashboard' : 'signup')}>
-                Publish a Food Batch
-              </Button>
-            </Card>
-          )}
+            )}
+          </div>
         </div>
       </section>
 
       {loadError && (
         <div className="fc-alert fc-alert-error" style={{ marginBottom: '1.5rem' }}>
-          ⚠ {loadError}
+          <span>{loadError}</span>
         </div>
       )}
 
-      {/* Real Database Impact KPIs */}
-      <section className="impact-kpi-bar">
+      {/* Live Database Impact KPIs */}
+      <section className="impact-kpi-bar" style={{ marginBottom: '3rem' }}>
         <div className="impact-kpi-card">
+          <div className="fc-icon-chip"><LeafIcon size={18} /></div>
           <div className="impact-kpi-num">{overview ? overview.activeDonations : '—'}</div>
-          <div className="impact-kpi-sub">Active Batches</div>
+          <div className="impact-kpi-sub">{t('kpiActive')}</div>
           <div className="impact-kpi-detail">Open and non-expired right now</div>
         </div>
 
         <div className="impact-kpi-card">
+          <div className="fc-icon-chip"><CheckCircleIcon size={18} /></div>
           <div className="impact-kpi-num">{overview ? overview.deliveredDonations : '—'}</div>
-          <div className="impact-kpi-sub">Verified Deliveries</div>
-          <div className="impact-kpi-detail">Completed with QR confirmation</div>
+          <div className="impact-kpi-sub">{t('kpiDelivered')}</div>
+          <div className="impact-kpi-detail">QR-confirmed handoffs</div>
         </div>
 
         <div className="impact-kpi-card">
+          <div className="fc-icon-chip"><UsersIcon size={18} /></div>
           <div className="impact-kpi-num">{overview ? overview.verifiedNgos : '—'}</div>
-          <div className="impact-kpi-sub">Verified NGOs</div>
-          <div className="impact-kpi-detail">Approved by platform admins</div>
+          <div className="impact-kpi-sub">{t('kpiNgos')}</div>
+          <div className="impact-kpi-detail">Approved by administrators</div>
         </div>
 
         <div className="impact-kpi-card">
+          <div className="fc-icon-chip"><TruckIcon size={18} /></div>
           <div className="impact-kpi-num">{overview && overview.activeVolunteers != null ? overview.activeVolunteers : '—'}</div>
-          <div className="impact-kpi-sub">Available Volunteers</div>
+          <div className="impact-kpi-sub">{t('kpiVolunteers')}</div>
           <div className="impact-kpi-detail">Ready for local dispatch</div>
         </div>
       </section>
 
       {/* How It Works */}
-      <section style={{ marginBottom: '3rem' }}>
+      <section style={{ marginBottom: '3.25rem' }}>
         <div style={{ marginBottom: '1.25rem' }}>
-          <span className="page-eyebrow">Workflow</span>
-          <h2 style={{ fontSize: '1.85rem' }}>How FoodCircle Coordinates Rescue</h2>
+          <span className="page-eyebrow">Simple 4-Step Workflow</span>
+          <h2 style={{ fontSize: '1.9rem' }}>{t('sectionHow')}</h2>
         </div>
 
         <div className="grid-4">
           {[
             {
               step: '01',
+              Icon: UploadIcon,
               title: 'Publish Surplus',
-              desc: 'Donors list quantities, expiry deadlines, allergens, storage needs, and a mandatory 4-point safety checklist.',
+              desc: 'Kitchens list food quantities, deadlines, allergens, photos, and a mandatory 4-point safety checklist.',
             },
             {
               step: '02',
+              Icon: ShieldIcon,
               title: 'Explainable Matching',
-              desc: 'Weighted scoring ranks NGOs by distance (30%), category (20%), quantity (20%), urgency (15%), and capacity (15%).',
+              desc: 'Weighted scoring ranks verified NGOs by distance (30%), category (20%), quantity (20%), urgency (15%), and capacity (15%).',
             },
             {
               step: '03',
+              Icon: MapPinIcon,
               title: 'Consent-Based GPS',
-              desc: 'Volunteers claim tasks atomically and share live device location only with explicit consent.',
+              desc: 'Volunteers claim tasks atomically and share live location only with explicit consent.',
             },
             {
               step: '04',
+              Icon: QrIcon,
               title: 'Single-Use QR Handoff',
               desc: '256-bit pickup and delivery QR tokens verify every physical handover and stop location sharing on completion.',
             },
           ].map((item) => (
             <Card key={item.step} title={item.title} badge={<Badge tone="mint">Step {item.step}</Badge>}>
+              <div className="fc-icon-chip"><item.Icon size={18} /></div>
               <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
                 {item.desc}
               </p>
@@ -225,14 +219,14 @@ export function LandingPage({ onNavigate }) {
       </section>
 
       {/* Live Surplus Feed Preview */}
-      <section style={{ marginBottom: '3rem' }}>
+      <section style={{ marginBottom: '3.25rem' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: '1rem', marginBottom: '1rem' }}>
           <div>
-            <span className="page-eyebrow">Live Network</span>
-            <h2 style={{ fontSize: '1.75rem' }}>Available Surplus Batches</h2>
+            <span className="page-eyebrow">Live Marketplace</span>
+            <h2 style={{ fontSize: '1.85rem' }}>{t('sectionFeatured')}</h2>
           </div>
           <Button variant="secondary" size="sm" onClick={() => onNavigate('listings')}>
-            View Full Catalog →
+            {t('viewCatalog')} →
           </Button>
         </div>
 
@@ -260,49 +254,66 @@ export function LandingPage({ onNavigate }) {
         ) : filteredDonations.length === 0 ? (
           <Card title="No Matching Surplus Batches">
             <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
-              No unclaimed surplus batches match the selected filter right now.
+              No active surplus batches match this category right now.
             </p>
           </Card>
         ) : (
           <div className="grid-3">
-            {filteredDonations.slice(0, 6).map((d) => (
-              <Card
-                key={d.id}
-                title={d.title}
-                subtitle={`${d.donorName} • ${d.pickupArea}`}
-                badge={<Badge tone={d.urgency === 'CRITICAL' ? 'terracotta' : 'mint'}>{d.urgency}</Badge>}
-                footer={
-                  <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center' }}>
-                    <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>{d.hoursRemaining}h left</span>
-                    <Button variant="secondary" size="sm" onClick={() => onNavigate('details', d.id)}>
-                      Inspect →
-                    </Button>
+            {filteredDonations.slice(0, 6).map((d) => {
+              const media = getDonationMedia(d);
+              const est = calculateFoodImpact(d.quantity, d.unit);
+              return (
+                <Card
+                  key={d.id}
+                  interactive
+                  title={d.title}
+                  subtitle={`${d.donorName} • ${d.pickupArea}`}
+                  badge={<Badge tone={d.urgency === 'CRITICAL' ? 'terracotta' : 'mint'}>{d.urgency}</Badge>}
+                  footer={
+                    <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center' }}>
+                      <span className="fc-step-icon-row">
+                        <ClockIcon size={14} /> {d.hoursRemaining}h left
+                      </span>
+                      <Button variant="secondary" size="sm" onClick={() => onNavigate('details', d.id)}>
+                        {t('viewDetails')} →
+                      </Button>
+                    </div>
+                  }
+                >
+                  <div className="fc-media-frame">
+                    <img src={media.src} alt={d.title} loading="lazy" decoding="async" className="fc-media-img" />
+                    <span className="fc-media-tag">{media.label}</span>
                   </div>
-                }
-              >
-                <div style={{ fontSize: '0.88rem', display: 'grid', gap: '0.35rem' }}>
-                  <div><strong>{d.quantity} {d.unit}</strong> • {d.category}</div>
-                  <div style={{ color: 'var(--text-secondary)' }}>Dietary: {d.dietary}</div>
-                </div>
-              </Card>
-            ))}
+                  <div style={{ fontSize: '0.88rem', display: 'grid', gap: '0.3rem' }}>
+                    <div><strong>{d.quantity} {d.unit}</strong> (est. ~{est.estimatedMeals} meals)</div>
+                    <div style={{ color: 'var(--text-secondary)', fontSize: '0.82rem' }}>
+                      {d.category} • Dietary: {d.dietary}
+                    </div>
+                  </div>
+                </Card>
+              );
+            })}
           </div>
         )}
       </section>
 
-      {/* Verified NGO Directory */}
-      <section style={{ marginBottom: '3rem' }}>
+      {/* Verified NGO Partners */}
+      <section style={{ marginBottom: '3.25rem' }}>
         <div style={{ marginBottom: '1.25rem' }}>
-          <span className="page-eyebrow">Verified Recipients</span>
-          <h2 style={{ fontSize: '1.75rem' }}>Active Partner NGOs</h2>
+          <span className="page-eyebrow">Community Network</span>
+          <h2 style={{ fontSize: '1.85rem' }}>{t('sectionNgos')}</h2>
         </div>
 
         {loading ? (
-          <Card><p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>Loading verified organizations...</p></Card>
+          <div className="grid-3">
+            <SkeletonCard lines={2} />
+            <SkeletonCard lines={2} />
+            <SkeletonCard lines={2} />
+          </div>
         ) : ngos.length === 0 ? (
           <Card title="No Verified NGOs Listed Yet">
             <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
-              Verified NGOs will appear here once approved by a platform administrator.
+              Verified NGOs appear automatically once approved by a platform administrator.
             </p>
           </Card>
         ) : (
@@ -312,7 +323,7 @@ export function LandingPage({ onNavigate }) {
                 key={ngo.id}
                 title={ngo.name}
                 subtitle={ngo.serviceArea}
-                badge={<Badge tone="forest">Verified</Badge>}
+                badge={<Badge tone={ngo.isVerified ? 'forest' : 'neutral'}>{ngo.isVerified ? 'Verified' : 'Pending'}</Badge>}
               >
                 <div style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', display: 'grid', gap: '0.3rem' }}>
                   <div>Capacity: <strong>{ngo.capacity ? `${ngo.capacity} units` : 'Not specified'}</strong></div>
@@ -326,82 +337,111 @@ export function LandingPage({ onNavigate }) {
         )}
       </section>
 
-      {/* Safety Disclaimer */}
-      <section style={{ marginBottom: '3rem' }}>
-        <div className="info-strip" style={{ display: 'flex', gap: '0.9rem', alignItems: 'center', flexWrap: 'wrap' }}>
-          <Badge tone="terracotta">Important Reminder</Badge>
-          <div style={{ fontSize: '0.88rem', color: 'var(--text-primary)', flex: 1 }}>
-            <strong>Platform tools organize donor-reported details and cannot certify food safety.</strong> Proper thermal handling, allergen checks, and physical inspection remain essential at every pickup and drop-off.
-          </div>
+      {/* Food Safety & Privacy */}
+      <section style={{ marginBottom: '3.25rem' }}>
+        <div style={{ marginBottom: '1rem' }}>
+          <span className="page-eyebrow">Safety &amp; Trust</span>
+          <h2 style={{ fontSize: '1.8rem' }}>{t('sectionSafety')}</h2>
+        </div>
+        <div className="grid-3">
+          <Card title="Donor-Reported Safety Checklist">
+            <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
+              Every donation requires packaging, safe temperature, expiry window, and zero-spoilage confirmations before publishing.
+            </p>
+          </Card>
+          <Card title="Privacy-First Location">
+            <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
+              Public listings show approximate areas only. Exact addresses and live GPS are restricted strictly to authorized handover parties.
+            </p>
+          </Card>
+          <Card title="Safety Limitation Notice" badge={<Badge tone="terracotta">Important</Badge>}>
+            <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
+              {t('safetyReminder')}
+            </p>
+          </Card>
         </div>
       </section>
 
-      {/* Live Donor Leaderboard Preview */}
-      <section style={{ marginBottom: '3rem' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: '1rem', marginBottom: '1.25rem' }}>
+      {/* Authentic Partner Feedback Notice (No Fabricated Testimonials!) */}
+      <section style={{ marginBottom: '3.25rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: '1rem', marginBottom: '1rem' }}>
           <div>
-            <span className="page-eyebrow">Community Leaders</span>
-            <h2 style={{ fontSize: '1.75rem' }}>Top Surplus Food Donors</h2>
+            <span className="page-eyebrow">Verified Records Only</span>
+            <h2 style={{ fontSize: '1.8rem' }}>{t('sectionFeedback')}</h2>
           </div>
           <Button variant="secondary" size="sm" onClick={() => onNavigate('leaderboard')}>
-            View Full Leaderboard →
+            View Donor Leaderboard →
           </Button>
         </div>
 
-        {topDonors.length === 0 ? (
-          <Card>
-            <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
-              Donor rankings appear automatically as kitchens publish and complete surplus deliveries.
+        <div className="grid-2">
+          <Card title="Zero Fabricated Testimonials">
+            <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+              FoodCircle never publishes invented quotes or stock testimonials. Donors and NGOs submit verified 1–5 star ratings and feedback after each QR-confirmed delivery directly inside their dashboards.
             </p>
           </Card>
-        ) : (
-          <div className="grid-3">
-            {topDonors.map((donor) => (
-              <Card
-                key={donor.id || donor.donorName}
-                title={donor.donorName}
-                subtitle={`${donor.donorType} • ${donor.city}`}
-                badge={<Badge tone="mint">#{donor.rank} • {donor.badge}</Badge>}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid var(--border-color)', paddingTop: '0.6rem', fontSize: '0.86rem' }}>
-                  <span><strong style={{ color: 'var(--color-forest)' }}>{donor.deliveredBatches}</strong> delivered</span>
-                  <span><strong>{(Number(donor.totalQuantity) || 0).toLocaleString()}</strong> total units</span>
-                </div>
-              </Card>
-            ))}
-          </div>
-        )}
+          <Card title="Top Active Contributors">
+            {topDonors.length === 0 ? (
+              <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
+                Rankings update automatically from real database records.
+              </p>
+            ) : (
+              <div style={{ display: 'grid', gap: '0.6rem', fontSize: '0.88rem' }}>
+                {topDonors.map((donor) => (
+                  <div
+                    key={donor.id || donor.donorName}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      borderBottom: '1px solid var(--border-color)',
+                      paddingBottom: '0.45rem',
+                    }}
+                  >
+                    <span><strong>#{donor.rank}</strong> {donor.donorName}</span>
+                    <strong style={{ color: 'var(--color-forest)' }}>
+                      {(Number(donor.totalQuantity) || 0).toLocaleString()} units
+                    </strong>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        </div>
       </section>
 
-      {/* Interactive Food Waste & Environmental Impact Calculator */}
-      <section style={{ marginBottom: '3rem' }}>
+      {/* Environmental Impact Calculator */}
+      <section style={{ marginBottom: '3.25rem' }}>
         <div style={{ marginBottom: '1.25rem' }}>
-          <span className="page-eyebrow">Environmental Impact</span>
-          <h2 style={{ fontSize: '1.75rem' }}>Estimate Your Rescue Footprint</h2>
+          <span className="page-eyebrow">Sustainability</span>
+          <h2 style={{ fontSize: '1.8rem' }}>{t('sectionImpact')}</h2>
         </div>
         <ImpactCalculator initialQuantity={100} initialUnit="servings" />
       </section>
 
       {/* FAQ */}
-      <section style={{ marginBottom: '2.5rem' }}>
+      <section style={{ marginBottom: '3.25rem' }}>
         <div style={{ marginBottom: '1rem' }}>
           <span className="page-eyebrow">FAQ</span>
-          <h2 style={{ fontSize: '1.65rem' }}>Common Questions</h2>
+          <h2 style={{ fontSize: '1.75rem' }}>{t('sectionFaq')}</h2>
         </div>
-
         <div className="faq-accordion">
           {[
             {
               q: 'How does the transparent matching score work?',
-              a: 'FoodCircle computes a deterministic score based on Distance (30%), Food Category (20%), Quantity (20%), Urgency (15%), and NGO Capacity (15%). Matches are never auto-accepted without explicit confirmation.',
+              a: 'FoodCircle computes a deterministic score from Distance (30%), Food Category (20%), Quantity (20%), Urgency (15%), and NGO Capacity (15%). Matches always require explicit human confirmation.',
             },
             {
               q: 'How are pickups and deliveries verified?',
-              a: 'Each accepted delivery generates two single-use 256-bit QR tokens: one visible only to the Donor for pickup, and one visible only to the NGO for final delivery. Tokens are verified server-side and cannot be replayed.',
+              a: 'Each accepted delivery generates two single-use 256-bit QR tokens: one for the Donor (pickup) and one for the NGO (final drop-off). Tokens are verified server-side and cannot be replayed.',
             },
             {
-              q: 'How is volunteer location privacy handled?',
-              a: 'Volunteers explicitly opt in before live device GPS coordinates are shared, can stop sharing at any time, and sharing automatically turns off once delivery is confirmed.',
+              q: 'How is volunteer GPS privacy protected?',
+              a: 'Live GPS sharing is strictly opt-in, can be paused at any time, and automatically stops once delivery is confirmed.',
+            },
+            {
+              q: 'Do images on listings certify food safety?',
+              a: 'No. Uploaded donor photos are for visual reference only, and category fallback photos are clearly labeled as illustrative. Physical inspection at handover is mandatory.',
             },
           ].map((item, idx) => {
             const isOpen = expandedFaq === idx;
@@ -423,6 +463,25 @@ export function LandingPage({ onNavigate }) {
             );
           })}
         </div>
+      </section>
+
+      {/* Contact & Partner Support */}
+      <section style={{ marginBottom: '2rem' }}>
+        <Card
+          title={t('sectionContact')}
+          subtitle="Onboarding help for restaurants, caterers, verified NGOs, and volunteer networks."
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', fontSize: '0.92rem', color: 'var(--text-secondary)' }}>
+              <MailIcon size={18} />
+              <span>Create an organization account to start coordinating, or report a food safety concern from any batch details page.</span>
+            </div>
+            <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+              <Button onClick={() => onNavigate('signup')}>Register Organization</Button>
+              <Button variant="secondary" onClick={() => onNavigate('listings')}>Browse Surplus</Button>
+            </div>
+          </div>
+        </Card>
       </section>
     </PageContainer>
   );

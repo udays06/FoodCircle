@@ -40,7 +40,7 @@ export function Input({
   );
 }
 
-export function Select({ id, label, hint, error, children, className = '', ...props }) {
+export function Select({ id, label, hint, error, options, children, className = '', ...props }) {
   return (
     <div className={`field-group ${className}`.trim()}>
       {label && (
@@ -54,7 +54,17 @@ export function Select({ id, label, hint, error, children, className = '', ...pr
         aria-invalid={Boolean(error)}
         {...props}
       >
-        {children}
+        {Array.isArray(options)
+          ? options.map((opt) => {
+              const val = typeof opt === 'object' && opt !== null ? opt.value : opt;
+              const lbl = typeof opt === 'object' && opt !== null ? opt.label : opt;
+              return (
+                <option key={String(val)} value={val}>
+                  {lbl}
+                </option>
+              );
+            })
+          : children}
       </select>
       {hint && !error && <span className="field-hint">{hint}</span>}
       {error && (

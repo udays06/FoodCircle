@@ -22,6 +22,7 @@ export function VolunteerDashboardPage({ onNavigate }) {
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [ratingSummary, setRatingSummary] = useState(null);
   const watchIdRef = useRef(null);
 
   const showSuccess = (msg) => {
@@ -68,7 +69,13 @@ export function VolunteerDashboardPage({ onNavigate }) {
 
   useEffect(() => {
     loadData();
-  }, [loadData]);
+    if (isVolunteer && user?.volunteerProfile?.id) {
+      deliveryService
+        .getVolunteerRating(user.volunteerProfile.id)
+        .then((res) => setRatingSummary(res))
+        .catch(() => {});
+    }
+  }, [loadData, isVolunteer, user?.volunteerProfile?.id]);
 
   // Fetch route & subscribe to Socket.IO room for the selected delivery
   useEffect(() => {
@@ -266,7 +273,11 @@ export function VolunteerDashboardPage({ onNavigate }) {
     { label: 'Available Tasks', value: String(availableTasks.length), note: 'Ready to claim' },
     { label: 'Active Deliveries', value: String(activeDeliveries.length), note: 'In progress' },
     { label: 'Completed', value: String(completedDeliveries.length), note: 'QR verified' },
-    { label: 'GPS Sharing', value: isSharingGps ? 'Active' : 'Off', note: 'Explicit opt-in' },
+    {
+      label: 'Avg Rating',
+      value: ratingSummary?.averageRating ? `${ratingSummary.averageRating} ★` : '—',
+      note: ratingSummary?.totalRatings ? `${ratingSummary.totalRatings} review(s)` : 'No ratings yet',
+    },
   ];
 
   return (

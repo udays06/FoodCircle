@@ -1,5 +1,5 @@
 /**
- * Remove sensitive fields (passwordHash, reset tokens) from a user record
+ * Remove sensitive fields (passwordHash, reset/refresh tokens) from a user record
  * before sending it in an API response.
  *
  * @param {object} user
@@ -12,6 +12,8 @@ function sanitizeUser(user) {
     passwordHash,
     passwordResetTokenHash,
     passwordResetExpiresAt,
+    refreshTokenHash,
+    refreshTokenExpiresAt,
     ...safeUser
   } = user;
   return safeUser;

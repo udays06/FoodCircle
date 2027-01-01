@@ -1,8 +1,11 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import DashboardLayout from '../layouts/DashboardLayout';
-import { Card, Badge, Button } from '../components/ui';
+import { Card, Badge, Button, Input, Select } from '../components/ui';
 import QrCodeDisplay from '../components/QrCodeDisplay';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
+import { downloadImpactCertificate } from '../utils/certificateGenerator';
+import { downloadCsv } from '../utils/csvExport';
 import * as dashboardService from '../services/dashboardService';
 import * as donationService from '../services/donationService';
 import * as deliveryService from '../services/deliveryService';
@@ -10,6 +13,7 @@ import * as matchingService from '../services/matchingService';
 
 export function NgoDashboardPage({ onNavigate }) {
   const { user } = useAuth();
+  const { showToast } = useToast();
   const isNgo = user?.role === 'NGO';
   const [section, setSection] = useState('recommended');
   const [dashboard, setDashboard] = useState(null);
@@ -19,16 +23,20 @@ export function NgoDashboardPage({ onNavigate }) {
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [ratingDrafts, setRatingDrafts] = useState({});
+  const [ratedIds, setRatedIds] = useState({});
 
   const showSuccess = (msg) => {
     setErrorMsg('');
     setFeedback(msg);
+    showToast(msg, 'success');
     setTimeout(() => setFeedback(''), 4500);
   };
 
   const showError = (msg) => {
     setFeedback('');
     setErrorMsg(msg);
+    showToast(msg, 'error');
     setTimeout(() => setErrorMsg(''), 5500);
   };
 
@@ -94,6 +102,52 @@ export function NgoDashboardPage({ onNavigate }) {
     } catch (err) {
       showError(err.message || 'Unable to request a volunteer.');
     }
+  };
+
+  const handleRateVolunteer = async (deliveryId) => {
+    const draft = ratingDrafts[deliveryId] || { rating: 5, comment: '' };
+    try {
+      await deliveryService.rateVolunteer(deliveryId, {
+        rating: Number(draft.rating),
+        comment: draft.comment?.trim() || undefined,
+      });
+      setRatedIds((prev) => ({ ...prev, [deliveryId]: true }));
+      showSuccess('Volunteer rating submitted.');
+    } catch (err) {
+      showError(err.message || 'Unable to submit volunteer rating.');
+    }
+  };
+
+  const confirmedDeliveries = deliveries.filter((d) => d.status === 'DELIVERY_CONFIRMED');
+
+  const handleExportDeliveriesCsv = () => {
+    downloadCsv(
+      'foodcircle-ngo-deliveries.csv',
+      [
+        { label: 'Batch', value: (r) => r.donation?.title || 'Delivery' },
+        { label: 'Pickup', key: 'pickupAddress' },
+        { label: 'Drop-off', key: 'deliveryAddress' },
+        { label: 'Status', key: 'status' },
+        { label: 'Delivered At', value: (r) => (r.deliveredAt ? new Date(r.deliveredAt).toISOString() : '') },
+      ],
+      deliveries
+    );
+    showSuccess('Delivery history exported to CSV.');
+  };
+
+  const handleDownloadCertificate = () => {
+    const totalUnits = confirmedDeliveries.reduce(
+      (sum, d) => sum + (Number(d.donation?.quantity) || 0),
+      0
+    );
+    downloadImpactCertificate({
+      organizationName: user?.organizationName || user?.fullName || 'Partner NGO',
+      roleLabel: 'Verified Recipient NGO',
+      completedBatches: confirmedDeliveries.length,
+      totalUnits,
+      unitLabel: confirmedDeliveries[0]?.donation?.unit || 'servings',
+    });
+    showSuccess('Impact certificate downloaded.');
   };
 
   if (!isNgo) {
@@ -282,6 +336,18 @@ export function NgoDashboardPage({ onNavigate }) {
         </Card>
       ) : (
         <div style={{ display: 'grid', gap: '1rem' }}>
+          {deliveries.length > 0 && (
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+              <Button variant="secondary" size="sm" onClick={handleExportDeliveriesCsv}>
+                Export Deliveries CSV
+              </Button>
+              {confirmedDeliveries.length > 0 && (
+                <Button size="sm" onClick={handleDownloadCertificate}>
+                  Download Certificate
+                </Button>
+              )}
+            </div>
+          )}
           {deliveries.length === 0 ? (
             <Card title="No Inbound Deliveries">
               <p style={{ color: 'var(--text-secondary)' }}>
@@ -304,6 +370,51 @@ export function NgoDashboardPage({ onNavigate }) {
                     )}
                     <div>Estimated time: <strong>{del.estimatedArrivalMinutes ? `~${del.estimatedArrivalMinutes} min` : 'Pending route'}</strong></div>
                     <div>Live GPS sharing: <strong>{del.isLocationSharing ? 'Active' : 'Off'}</strong></div>
+                    {del.status === 'DELIVERY_CONFIRMED' && del.volunteerId && !ratedIds[del.id] && (
+                      <div className="info-strip" style={{ marginTop: '0.65rem', display: 'grid', gap: '0.45rem' }}>
+                        <strong style={{ fontSize: '0.84rem' }}>Rate Volunteer Performance</strong>
+                        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                          <Select
+                            id={`ngo-rate-${del.id}`}
+                            label="Rating"
+                            value={String(ratingDrafts[del.id]?.rating ?? 5)}
+                            onChange={(e) =>
+                              setRatingDrafts((prev) => ({
+                                ...prev,
+                                [del.id]: { ...(prev[del.id] || {}), rating: Number(e.target.value) },
+                              }))
+                            }
+                            options={[
+                              { value: '5', label: '5 - Excellent' },
+                              { value: '4', label: '4 - Good' },
+                              { value: '3', label: '3 - Satisfactory' },
+                              { value: '2', label: '2 - Needs Improvement' },
+                              { value: '1', label: '1 - Poor' },
+                            ]}
+                          />
+                          <Input
+                            id={`ngo-comment-${del.id}`}
+                            label="Feedback (optional)"
+                            value={ratingDrafts[del.id]?.comment || ''}
+                            onChange={(e) =>
+                              setRatingDrafts((prev) => ({
+                                ...prev,
+                                [del.id]: { ...(prev[del.id] || { rating: 5 }), comment: e.target.value },
+                              }))
+                            }
+                            placeholder="Punctuality, food handling..."
+                          />
+                          <Button size="sm" onClick={() => handleRateVolunteer(del.id)}>
+                            Submit Rating
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                    {ratedIds[del.id] && (
+                      <div style={{ fontSize: '0.82rem', color: 'var(--color-forest)', fontWeight: 600 }}>
+                        ✓ Rating submitted
+                      </div>
+                    )}
                   </div>
                   {del.deliveryQrToken ? (
                     <QrCodeDisplay

@@ -23,6 +23,7 @@ const authRateLimiter = createRateLimiter({
 // Public authentication endpoints
 router.post('/register', authRateLimiter, validate({ body: registerSchema }), authController.register);
 router.post('/login', authRateLimiter, validate({ body: loginSchema }), authController.login);
+router.post('/refresh', authRateLimiter, authController.refresh);
 router.post('/logout', authController.logout);
 router.post(
   '/forgot-password',

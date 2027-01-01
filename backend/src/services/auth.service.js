@@ -3,7 +3,11 @@ const { prisma } = require('../config/database');
 const environment = require('../config/environment');
 const logger = require('../utils/logger');
 const { hashPassword, comparePassword } = require('../utils/password');
-const { signToken } = require('../utils/jwt');
+const {
+  signToken,
+  generateRefreshTokenPair,
+  hashOpaqueToken,
+} = require('../utils/jwt');
 const { sanitizeUser } = require('../utils/userSerializer');
 const AppError = require('../utils/AppError');
 
@@ -95,10 +99,16 @@ async function registerUser(data) {
   });
 
   const token = signToken({ userId: createdUser.id, role: createdUser.role });
+  const refresh = generateRefreshTokenPair();
+  await prisma.user.update({
+    where: { id: createdUser.id },
+    data: { refreshTokenHash: refresh.hash, refreshTokenExpiresAt: refresh.expiresAt },
+  }).catch(() => {});
 
   return {
     user: sanitizeUser(createdUser),
     token,
+    refreshToken: refresh.token,
   };
 }
 
@@ -139,10 +149,16 @@ async function loginUser({ email, password }) {
   }
 
   const token = signToken({ userId: user.id, role: user.role });
+  const refresh = generateRefreshTokenPair();
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { refreshTokenHash: refresh.hash, refreshTokenExpiresAt: refresh.expiresAt },
+  }).catch(() => {});
 
   return {
     user: sanitizeUser(user),
     token,
+    refreshToken: refresh.token,
   };
 }
 
@@ -361,10 +377,81 @@ async function resetPassword({ token, newPassword }) {
       passwordHash: newPasswordHash,
       passwordResetTokenHash: null,
       passwordResetExpiresAt: null,
+      refreshTokenHash: null,
+      refreshTokenExpiresAt: null,
     },
   });
 
   return { message: 'Your password has been reset successfully. You can now sign in.' };
+}
+
+/**
+ * Rotate an opaque 256-bit refresh token and issue a fresh JWT access token.
+ */
+async function rotateRefreshToken(rawRefreshToken) {
+  if (!rawRefreshToken) {
+    throw new AppError('Refresh token required.', 401);
+  }
+
+  const incomingHash = hashOpaqueToken(rawRefreshToken);
+  const now = new Date();
+  const user = await prisma.user.findFirst({
+    where: {
+      refreshTokenHash: incomingHash,
+      refreshTokenExpiresAt: { gt: now },
+    },
+    include: {
+      donorProfile: true,
+      ngoProfile: true,
+      volunteerProfile: true,
+    },
+  });
+
+  if (!user) {
+    throw new AppError('Invalid or expired refresh token.', 401);
+  }
+
+  if (user.isBlockedForever) {
+    throw new AppError('This account has been permanently blocked by an administrator.', 403);
+  }
+
+  if (!user.isActive) {
+    throw new AppError('Account is deactivated. Please contact an administrator.', 403);
+  }
+
+  const storedBuf = Buffer.from(user.refreshTokenHash || '', 'utf8');
+  const incomingBuf = Buffer.from(incomingHash, 'utf8');
+  if (storedBuf.length !== incomingBuf.length || !crypto.timingSafeEqual(storedBuf, incomingBuf)) {
+    throw new AppError('Invalid or expired refresh token.', 401);
+  }
+
+  const nextRefresh = generateRefreshTokenPair();
+  await prisma.user.update({
+    where: { id: user.id },
+    data: {
+      refreshTokenHash: nextRefresh.hash,
+      refreshTokenExpiresAt: nextRefresh.expiresAt,
+    },
+  });
+
+  const token = signToken({ userId: user.id, role: user.role });
+  return {
+    user: sanitizeUser(user),
+    token,
+    refreshToken: nextRefresh.token,
+  };
+}
+
+/**
+ * Revoke stored refresh token hash on logout.
+ */
+async function revokeRefreshToken(rawRefreshToken) {
+  if (!rawRefreshToken || !prisma.user.updateMany) return;
+  const incomingHash = hashOpaqueToken(rawRefreshToken);
+  await prisma.user.updateMany({
+    where: { refreshTokenHash: incomingHash },
+    data: { refreshTokenHash: null, refreshTokenExpiresAt: null },
+  }).catch(() => {});
 }
 
 module.exports = {
@@ -374,4 +461,6 @@ module.exports = {
   updateProfile,
   requestPasswordReset,
   resetPassword,
+  rotateRefreshToken,
+  revokeRefreshToken,
 };

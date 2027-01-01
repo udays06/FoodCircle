@@ -78,3 +78,14 @@ export function confirmDelivery(deliveryId, token) {
     body: JSON.stringify({ token }),
   });
 }
+
+export function rateVolunteer(deliveryId, { rating, comment }) {
+  return request(`/deliveries/${deliveryId}/rating`, {
+    method: 'POST',
+    body: JSON.stringify({ rating, comment }),
+  });
+}
+
+export function getVolunteerRating(volunteerId) {
+  return request(`/deliveries/volunteers/${encodeURIComponent(volunteerId)}/rating`);
+}

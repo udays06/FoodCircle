@@ -285,4 +285,13 @@ test('Security & Boundary Enforcement Suite', async (t) => {
     });
     assert.equal(res.status, 403);
   });
+
+  await t.test('8. Attaches X-Response-Time header and blocks storage path traversal', async () => {
+    const res = await fetch(`${baseUrl}/api/v1/health`);
+    assert.ok(res.headers.get('x-response-time'));
+
+    const { deleteStoredImage } = require('../src/utils/storage');
+    assert.equal(await deleteStoredImage('/etc/passwd'), false);
+    assert.equal(await deleteStoredImage('https://res.cloudinary.com/demo/image.jpg'), false);
+  });
 });

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { PageContainer, Card, Badge, Button } from '../components/ui';
+import { PageContainer, Card, Badge, Button, SkeletonCard } from '../components/ui';
+import ImpactCalculator from '../components/ImpactCalculator';
 import { useAuth } from '../context/AuthContext';
 import * as catalogService from '../services/catalogService';
 
@@ -251,7 +252,11 @@ export function LandingPage({ onNavigate }) {
         )}
 
         {loading ? (
-          <Card><p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>Loading live batches...</p></Card>
+          <div className="grid-3">
+            <SkeletonCard />
+            <SkeletonCard />
+            <SkeletonCard />
+          </div>
         ) : filteredDonations.length === 0 ? (
           <Card title="No Matching Surplus Batches">
             <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
@@ -366,6 +371,15 @@ export function LandingPage({ onNavigate }) {
             ))}
           </div>
         )}
+      </section>
+
+      {/* Interactive Food Waste & Environmental Impact Calculator */}
+      <section style={{ marginBottom: '3rem' }}>
+        <div style={{ marginBottom: '1.25rem' }}>
+          <span className="page-eyebrow">Environmental Impact</span>
+          <h2 style={{ fontSize: '1.75rem' }}>Estimate Your Rescue Footprint</h2>
+        </div>
+        <ImpactCalculator initialQuantity={100} initialUnit="servings" />
       </section>
 
       {/* FAQ */}

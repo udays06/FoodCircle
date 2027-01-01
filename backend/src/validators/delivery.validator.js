@@ -25,8 +25,18 @@ const locationUpdateSchema = z.object({
   }),
 });
 
+const ratingSchema = z.object({
+  rating: z.coerce
+    .number({ required_error: 'Rating between 1 and 5 is required' })
+    .int('Rating must be a whole number')
+    .min(1, 'Rating must be at least 1')
+    .max(5, 'Rating must be at most 5'),
+  comment: z.string().trim().max(500, 'Comment must be at most 500 characters').optional().nullable(),
+});
+
 module.exports = {
   requestVolunteerSchema,
   qrTokenSchema,
   locationUpdateSchema,
+  ratingSchema,
 };

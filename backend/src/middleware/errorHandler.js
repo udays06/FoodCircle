@@ -92,6 +92,24 @@ function errorHandler(err, req, res, next) {
   // Log server/unexpected errors without leaking sensitive details to clients
   if (statusCode >= 500) {
     logger.error(`${req.method} ${req.originalUrl} [${statusCode}] - ${message}`, err);
+
+    // Optional production error monitoring webhook (non-blocking)
+    if (process.env.ERROR_WEBHOOK_URL && environment.nodeEnv !== 'test') {
+      fetch(process.env.ERROR_WEBHOOK_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(3000),
+        body: JSON.stringify({
+          service: 'foodcircle-api',
+          environment: environment.nodeEnv,
+          statusCode,
+          method: req.method,
+          path: req.originalUrl,
+          message,
+          timestamp: new Date().toISOString(),
+        }),
+      }).catch(() => {});
+    }
   } else {
     logger.warn(`${req.method} ${req.originalUrl} [${statusCode}] - ${message}`);
   }

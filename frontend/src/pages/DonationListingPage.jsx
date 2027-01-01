@@ -6,6 +6,7 @@ import {
   Button,
   Input,
   Select,
+  SkeletonCard,
 } from '../components/ui';
 import * as catalogService from '../services/catalogService';
 
@@ -87,9 +88,11 @@ export function DonationListingPage({ onNavigate }) {
       )}
 
       {loading ? (
-        <Card>
-          <p style={{ fontSize: '0.92rem', color: 'var(--text-secondary)' }}>Loading active surplus batches...</p>
-        </Card>
+        <div className="grid-3">
+          <SkeletonCard />
+          <SkeletonCard />
+          <SkeletonCard />
+        </div>
       ) : donations.length === 0 ? (
         <Card title="No Matching Surplus Batches">
           <p style={{ fontSize: '0.92rem', color: 'var(--text-secondary)' }}>
@@ -124,6 +127,8 @@ export function DonationListingPage({ onNavigate }) {
                   <img
                     src={d.imageUrl}
                     alt={d.title}
+                    loading="lazy"
+                    decoding="async"
                     style={{
                       width: '100%',
                       height: '140px',

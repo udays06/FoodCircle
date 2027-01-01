@@ -149,6 +149,29 @@ async function cancel(req, res, next) {
   }
 }
 
+async function rateVolunteer(req, res, next) {
+  try {
+    const rating = await deliveryService.rateDeliveryVolunteer(
+      req.user.id,
+      req.user.role,
+      req.params.deliveryId,
+      req.body
+    );
+    return sendSuccess(res, 201, 'Volunteer rating submitted', { rating });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+async function getVolunteerRating(req, res, next) {
+  try {
+    const summary = await deliveryService.getVolunteerRatingSummary(req.params.volunteerId);
+    return sendSuccess(res, 200, 'Volunteer rating summary retrieved', summary);
+  } catch (error) {
+    return next(error);
+  }
+}
+
 module.exports = {
   requestVolunteer,
   listAvailable,
@@ -162,4 +185,6 @@ module.exports = {
   startTransit,
   confirmDelivery,
   cancel,
+  rateVolunteer,
+  getVolunteerRating,
 };

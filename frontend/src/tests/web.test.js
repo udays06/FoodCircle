@@ -2,8 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { parseLocation, buildPath } from '../utils/router.js';
+import { calculateFoodImpact } from '../utils/impactCalculator.js';
+import { suggestFoodCategory } from '../utils/foodCategorySuggest.js';
+import { buildCsv } from '../utils/csvExport.js';
 
-test('Frontend Utility, Routing & XSS Protection Suite', async (t) => {
+test('Frontend Utility, Routing, Security & Impact Suite', async (t) => {
   await t.test('1. Escapes HTML special characters to prevent DOM XSS in map popups', () => {
     const payload = `<img src=x onerror="alert('xss')"> & 'test'`;
     const safe = escapeHtml(payload);
@@ -40,5 +43,41 @@ test('Frontend Utility, Routing & XSS Protection Suite', async (t) => {
   await t.test('4. Falls back unknown paths to landing page', () => {
     assert.deepEqual(parseLocation('/does/not/exist'), { page: 'landing', param: null });
     assert.equal(buildPath('unknown-page'), '/');
+  });
+
+  await t.test('5. Computes transparent food waste impact estimates accurately', () => {
+    const result = calculateFoodImpact(100, 'servings');
+    assert.equal(result.isEstimate, true);
+    assert.equal(result.estimatedKg, 45);
+    assert.equal(result.estimatedMeals, 100);
+    assert.equal(result.estimatedCo2Kg, 112.5);
+    assert.equal(result.estimatedWaterLiters, 45000);
+
+    const kgResult = calculateFoodImpact(20, 'kg');
+    assert.equal(kgResult.estimatedKg, 20);
+    assert.equal(kgResult.estimatedCo2Kg, 50);
+
+    const zero = calculateFoodImpact(-10, 'kg');
+    assert.equal(zero.estimatedKg, 0);
+  });
+
+  await t.test('6. Suggests food category with mandatory manual confirmation flag', () => {
+    const bakery = suggestFoodCategory({ title: 'Artisan whole-grain bread loaves' });
+    assert.equal(bakery.suggestedCategory, 'Bakery & Bread');
+    assert.equal(bakery.requiresManualConfirmation, true);
+
+    const dairy = suggestFoodCategory({ fileName: 'fresh-milk-yogurt.jpg' });
+    assert.equal(dairy.suggestedCategory, 'Dairy & Beverages');
+
+    assert.equal(suggestFoodCategory({}), null);
+  });
+
+  await t.test('7. Neutralizes spreadsheet formula injection in CSV exports', () => {
+    const csv = buildCsv(
+      [{ label: 'Name', key: 'name' }],
+      [{ name: '=SUM(A1:A5)' }, { name: 'Normal Batch' }]
+    );
+    assert.ok(csv.includes("'=SUM(A1:A5)"));
+    assert.ok(csv.includes('Normal Batch'));
   });
 });

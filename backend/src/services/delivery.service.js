@@ -739,6 +739,79 @@ async function cancelDelivery(userId, role, deliveryId) {
   return sanitizeDeliveryForRole(updated, role, true);
 }
 
+/**
+ * Rate a volunteer after a confirmed delivery (DONOR or NGO party only; one rating per user per delivery).
+ */
+async function rateDeliveryVolunteer(userId, role, deliveryId, { rating, comment = null }) {
+  const delivery = await assertDeliveryAccess(userId, role, deliveryId);
+
+  if (delivery.status !== 'DELIVERY_CONFIRMED') {
+    throw new AppError('Volunteers can only be rated after delivery is confirmed.', 400);
+  }
+
+  if (!delivery.volunteerId) {
+    throw new AppError('No volunteer is assigned to this delivery.', 400);
+  }
+
+  if (role !== 'DONOR' && role !== 'NGO') {
+    throw new AppError('Only the donor or receiving NGO can rate the volunteer.', 403);
+  }
+
+  const existing = await prisma.deliveryRating.findUnique({
+    where: {
+      deliveryId_raterUserId: {
+        deliveryId,
+        raterUserId: userId,
+      },
+    },
+  });
+
+  if (existing) {
+    throw new AppError('You have already submitted a rating for this delivery.', 409);
+  }
+
+  return prisma.deliveryRating.create({
+    data: {
+      deliveryId,
+      volunteerId: delivery.volunteerId,
+      raterUserId: userId,
+      rating,
+      comment: comment || null,
+    },
+  });
+}
+
+/**
+ * Fetch aggregated rating summary for a volunteer.
+ */
+async function getVolunteerRatingSummary(volunteerId) {
+  const [agg, recent] = await Promise.all([
+    prisma.deliveryRating.aggregate({
+      where: { volunteerId },
+      _avg: { rating: true },
+      _count: { id: true },
+    }),
+    prisma.deliveryRating.findMany({
+      where: { volunteerId },
+      take: 10,
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        rating: true,
+        comment: true,
+        createdAt: true,
+      },
+    }),
+  ]);
+
+  return {
+    volunteerId,
+    averageRating: agg._avg?.rating ? Number(agg._avg.rating.toFixed(2)) : null,
+    totalRatings: agg._count?.id || 0,
+    recentRatings: recent,
+  };
+}
+
 module.exports = {
   requestVolunteerForDonation,
   listAvailableTasks,
@@ -752,4 +825,6 @@ module.exports = {
   startTransit,
   confirmDeliveryByQr,
   cancelDelivery,
+  rateDeliveryVolunteer,
+  getVolunteerRatingSummary,
 };

@@ -165,6 +165,8 @@ export function DonationDetailsPage({ donationId, onNavigate }) {
                 <img
                   src={donation.imageUrl}
                   alt={donation.title}
+                  loading="lazy"
+                  decoding="async"
                   style={{ width: '100%', maxHeight: '260px', objectFit: 'cover', borderRadius: 'var(--radius-sm)' }}
                 />
                 <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>

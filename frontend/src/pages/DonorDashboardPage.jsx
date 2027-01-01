@@ -3,6 +3,10 @@ import DashboardLayout from '../layouts/DashboardLayout';
 import { Card, Badge, Button, Input, Select, Modal } from '../components/ui';
 import QrCodeDisplay from '../components/QrCodeDisplay';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
+import { suggestFoodCategory } from '../utils/foodCategorySuggest';
+import { downloadImpactCertificate } from '../utils/certificateGenerator';
+import { downloadCsv } from '../utils/csvExport';
 import * as donationService from '../services/donationService';
 import * as deliveryService from '../services/deliveryService';
 import * as matchingService from '../services/matchingService';
@@ -15,6 +19,7 @@ const DEFAULT_EXPIRY = () => {
 
 export function DonorDashboardPage({ onNavigate }) {
   const { user } = useAuth();
+  const { showToast } = useToast();
   const isDonor = user?.role === 'DONOR';
   const [section, setSection] = useState('overview');
   const [donations, setDonations] = useState([]);
@@ -49,15 +54,30 @@ export function DonorDashboardPage({ onNavigate }) {
   // Recommendations modal
   const [recModal, setRecModal] = useState(null); // { donation, items, loading }
 
+  // Destructive cancel confirmation dialog
+  const [cancelTarget, setCancelTarget] = useState(null);
+
+  // Volunteer rating state per deliveryId
+  const [ratingDrafts, setRatingDrafts] = useState({});
+  const [ratedIds, setRatedIds] = useState({});
+
+  const categorySuggestion = suggestFoodCategory({
+    title: newBatch.title,
+    description: newBatch.description,
+    fileName: imageFile?.name || '',
+  });
+
   const showSuccess = (msg) => {
     setErrorMsg('');
     setFeedback(msg);
+    showToast(msg, 'success');
     setTimeout(() => setFeedback(''), 4500);
   };
 
   const showError = (msg) => {
     setFeedback('');
     setErrorMsg(msg);
+    showToast(msg, 'error');
     setTimeout(() => setErrorMsg(''), 5500);
   };
 
@@ -161,14 +181,57 @@ export function DonorDashboardPage({ onNavigate }) {
     }
   };
 
-  const handleCancelDonation = async (donationId) => {
+  const handleConfirmCancelDonation = async () => {
+    if (!cancelTarget) return;
     try {
-      await donationService.cancelDonation(donationId);
+      await donationService.cancelDonation(cancelTarget.id);
+      setCancelTarget(null);
       showSuccess('Donation batch cancelled.');
       await loadData();
     } catch (err) {
       showError(err.message || 'Unable to cancel donation.');
     }
+  };
+
+  const handleRateVolunteer = async (deliveryId) => {
+    const draft = ratingDrafts[deliveryId] || { rating: 5, comment: '' };
+    try {
+      await deliveryService.rateVolunteer(deliveryId, {
+        rating: Number(draft.rating),
+        comment: draft.comment?.trim() || undefined,
+      });
+      setRatedIds((prev) => ({ ...prev, [deliveryId]: true }));
+      showSuccess('Thank you! Volunteer rating recorded.');
+    } catch (err) {
+      showError(err.message || 'Unable to submit volunteer rating.');
+    }
+  };
+
+  const handleExportCsv = () => {
+    downloadCsv(
+      'foodcircle-donor-history.csv',
+      [
+        { label: 'Title', key: 'title' },
+        { label: 'Category', key: 'foodCategory' },
+        { label: 'Quantity', key: 'quantity' },
+        { label: 'Unit', key: 'unit' },
+        { label: 'Status', key: 'status' },
+        { label: 'Expires At', value: (r) => new Date(r.expiresAt).toISOString() },
+      ],
+      donations
+    );
+    showSuccess('Donation history exported to CSV.');
+  };
+
+  const handleDownloadCertificate = () => {
+    downloadImpactCertificate({
+      organizationName: user?.organizationName || user?.fullName || 'FoodCircle Donor',
+      roleLabel: 'Verified Food Donor',
+      completedBatches: completedDonations.length,
+      totalUnits: totalDeliveredUnits,
+      unitLabel: completedDonations[0]?.unit || 'servings',
+    });
+    showSuccess('Impact certificate downloaded.');
   };
 
   const handleOpenRecommendations = async (donation) => {
@@ -285,7 +348,7 @@ export function DonorDashboardPage({ onNavigate }) {
                               <Button variant="ghost" size="sm" onClick={() => handleOpenRecommendations(d)}>
                                 Matches
                               </Button>
-                              <Button variant="ghost" size="sm" onClick={() => handleCancelDonation(d.id)}>
+                              <Button variant="ghost" size="sm" onClick={() => setCancelTarget(d)}>
                                 Cancel
                               </Button>
                             </>
@@ -370,6 +433,51 @@ export function DonorDashboardPage({ onNavigate }) {
                       <div>Estimated route time: <strong>~{del.estimatedArrivalMinutes} min</strong></div>
                     )}
                     <div>Live location sharing: <strong>{del.isLocationSharing ? 'Active' : 'Off'}</strong></div>
+                    {del.status === 'DELIVERY_CONFIRMED' && del.volunteerId && !ratedIds[del.id] && (
+                      <div className="info-strip" style={{ marginTop: '0.65rem', display: 'grid', gap: '0.45rem' }}>
+                        <strong style={{ fontSize: '0.84rem' }}>Rate Volunteer Performance</strong>
+                        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                          <Select
+                            id={`donor-rate-${del.id}`}
+                            label="Rating"
+                            value={String(ratingDrafts[del.id]?.rating ?? 5)}
+                            onChange={(e) =>
+                              setRatingDrafts((prev) => ({
+                                ...prev,
+                                [del.id]: { ...(prev[del.id] || {}), rating: Number(e.target.value) },
+                              }))
+                            }
+                            options={[
+                              { value: '5', label: '5 - Excellent' },
+                              { value: '4', label: '4 - Good' },
+                              { value: '3', label: '3 - Satisfactory' },
+                              { value: '2', label: '2 - Needs Improvement' },
+                              { value: '1', label: '1 - Poor' },
+                            ]}
+                          />
+                          <Input
+                            id={`donor-comment-${del.id}`}
+                            label="Feedback (optional)"
+                            value={ratingDrafts[del.id]?.comment || ''}
+                            onChange={(e) =>
+                              setRatingDrafts((prev) => ({
+                                ...prev,
+                                [del.id]: { ...(prev[del.id] || { rating: 5 }), comment: e.target.value },
+                              }))
+                            }
+                            placeholder="Punctuality, handling..."
+                          />
+                          <Button size="sm" onClick={() => handleRateVolunteer(del.id)}>
+                            Submit Rating
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                    {ratedIds[del.id] && (
+                      <div style={{ fontSize: '0.82rem', color: 'var(--color-forest)', fontWeight: 600 }}>
+                        ✓ Rating submitted
+                      </div>
+                    )}
                   </div>
                   {del.pickupQrToken ? (
                     <QrCodeDisplay
@@ -390,7 +498,21 @@ export function DonorDashboardPage({ onNavigate }) {
           )}
         </div>
       ) : (
-        <Card title="Completed Deliveries">
+        <Card
+          title="Completed Deliveries"
+          footer={
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <Button variant="secondary" size="sm" onClick={handleExportCsv}>
+                Export CSV
+              </Button>
+              {completedDonations.length > 0 && (
+                <Button size="sm" onClick={handleDownloadCertificate}>
+                  Download Certificate
+                </Button>
+              )}
+            </div>
+          }
+        >
           {completedDonations.length === 0 ? (
             <p style={{ color: 'var(--text-secondary)' }}>No completed deliveries recorded yet.</p>
           ) : (
@@ -443,6 +565,27 @@ export function DonorDashboardPage({ onNavigate }) {
             placeholder="e.g. Fresh Vegetable Pulao & Dal Trays"
             required
           />
+          {categorySuggestion && categorySuggestion.suggestedCategory !== newBatch.foodCategory && (
+            <div className="info-strip" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap', fontSize: '0.82rem' }}>
+              <div>
+                <strong>Suggested category:</strong> {categorySuggestion.suggestedCategory} ({categorySuggestion.confidence} match — confirm manually)
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() =>
+                  setNewBatch((prev) => ({
+                    ...prev,
+                    foodCategory: categorySuggestion.suggestedCategory,
+                    storageRequirements: prev.storageRequirements || categorySuggestion.storageTip,
+                  }))
+                }
+              >
+                Apply Suggestion
+              </Button>
+            </div>
+          )}
           <div className="form-grid-2">
             <Select
               id="don-cat"
@@ -588,6 +731,23 @@ export function DonorDashboardPage({ onNavigate }) {
             ))}
           </div>
         )}
+      </Modal>
+
+      {/* Destructive Action Confirmation Modal */}
+      <Modal
+        isOpen={Boolean(cancelTarget)}
+        onClose={() => setCancelTarget(null)}
+        title="Cancel Donation Batch?"
+        footer={
+          <div style={{ display: 'flex', gap: '0.5rem' }}>
+            <Button variant="secondary" onClick={() => setCancelTarget(null)}>Keep Batch</Button>
+            <Button onClick={handleConfirmCancelDonation}>Yes, Cancel Batch</Button>
+          </div>
+        }
+      >
+        <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
+          Are you sure you want to cancel <strong>{cancelTarget?.title}</strong>? Any pending NGO requests for this batch will be rejected automatically.
+        </p>
       </Modal>
     </DashboardLayout>
   );
